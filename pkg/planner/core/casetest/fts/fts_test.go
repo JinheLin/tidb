@@ -132,6 +132,17 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 		}
 		t.Fatal("missing full-text scan")
 	})
+	t.Run("group by a projected full-text score", func(t *testing.T) {
+		tk := testkit.NewTestKit(t, store)
+		tk.MustExec("use test")
+		const match = "fts_match_word('starter', title)"
+		const query = "select " + match + " as score, count(*) from t1 where "
+		tk.MustQuery("explain " + query + match + " group by score")
+		tk.MustQuery("explain select score > 0 from (" + query + match + " group by score) scored")
+		tk.MustContainErrMsg("explain "+query+"fts_match_word('other', title) group by score", "must match the one in WHERE")
+		tk.MustContainErrMsg("explain "+query+match+" and fts_match_word('other', title) group by score", "must match the one in WHERE")
+		tk.MustContainErrMsg("explain "+query+match+" group by fts_match_word('other', title)", "GROUP BY")
+	})
 	t.Run("score request matches the pruned scan schema", func(t *testing.T) {
 		const match = "fts_match_word('starter', title)"
 		for _, tc := range []struct {
@@ -139,6 +150,8 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 			want tipb.FTSQueryType
 		}{
 			{"select count(*) from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeNoScore},
+			{"select " + match + " as score, count(*) from t1 where " + match + " and length(body) > 0 group by score limit 2", tipb.FTSQueryType_FTSQueryTypeWithScore},
+			{"select count(*) from (select " + match + " as score from t1 where " + match + " group by score) s", tipb.FTSQueryType_FTSQueryTypeWithScore},
 			{"select * from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeNoScore},
 			{"select " + match + " from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeWithScore},
 			{"select id from t1 where " + match + " order by " + match + " desc limit 1", tipb.FTSQueryType_FTSQueryTypeWithScore},
