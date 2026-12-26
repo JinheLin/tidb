@@ -34,4 +34,10 @@ select n, score > 0 as positive from (
     select fts_match_word('alpha', title) as score, count(*) as n
     from fts_boolean_score where fts_match_word('alpha', title) group by score
 ) scored order by n;
+
+# Row 4 ranks first but has no peer in its tenant. Apply LIMIT after the join.
+select t.tenant_id from fts_boolean_score t join fts_boolean_score u
+on t.tenant_id = u.tenant_id and t.id <> u.id
+where fts_match_word('alpha', u.title)
+order by fts_match_word('alpha', u.title) desc limit 1;
 drop table fts_boolean_score;
