@@ -143,49 +143,6 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 		tk.MustContainErrMsg("explain "+query+match+" and fts_match_word('other', title) group by score", "must match the one in WHERE")
 		tk.MustContainErrMsg("explain "+query+match+" group by fts_match_word('other', title)", "GROUP BY")
 	})
-	t.Run("score request matches the pruned scan schema", func(t *testing.T) {
-		const match = "fts_match_word('starter', title)"
-		for _, tc := range []struct {
-			sql  string
-			want tipb.FTSQueryType
-		}{
-			{"select count(*) from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeNoScore},
-			{"select " + match + " as score, count(*) from t1 where " + match + " and length(body) > 0 group by score limit 2", tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select count(*) from (select " + match + " as score from t1 where " + match + " group by score) s", tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select * from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeNoScore},
-			{"select " + match + " from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select id from t1 where " + match + " order by " + match + " desc limit 1", tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select id from t1 where " + match + " and fts_match_word('second', title)", tipb.FTSQueryType_FTSQueryTypeNoScore},
-			{"select id, " + match + " as score from t1 where " + match + " limit 3", tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select id, " + match + " as score from t1 where " + match + " order by " + match + " desc limit 3", tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select fts_score(), " + match + " from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select fts_score() from t1 where " + match + " or fts_match_word('second', title)", tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select id from t1 where " + match + " order by fts_score() desc", tipb.FTSQueryType_FTSQueryTypeWithScore},
-			{"select id from (select id, fts_score() as s from t1 where " + match + ") t", tipb.FTSQueryType_FTSQueryTypeNoScore},
-		} {
-			tk.MustQuery("explain " + tc.sql)
-			explain, ok := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain)
-			require.True(t, ok)
-			var scan *physicalop.PhysicalTableScan
-			for _, op := range core.FlattenPhysicalPlan(explain.TargetPlan, false).Main {
-				if ts, ok := op.Origin.(*physicalop.PhysicalTableScan); ok {
-					scan = ts
-					break
-				}
-			}
-			require.NotNil(t, scan, tc.sql)
-			require.Len(t, scan.UsedColumnarIndexes, 1)
-			query := scan.UsedColumnarIndexes[0].QueryInfo.GetFtsQueryInfo()
-			require.NotNil(t, query)
-			require.Equal(t, tc.want, query.QueryType, tc.sql)
-			require.NotEmpty(t, scan.Columns)
-			hasScore := scan.Columns[len(scan.Columns)-1].ID == model.VirtualColFTSScoreID
-			require.Equal(t, tc.want == tipb.FTSQueryType_FTSQueryTypeWithScore, hasScore, tc.sql)
-			for _, col := range scan.Columns[:len(scan.Columns)-1] {
-				require.NotEqual(t, model.VirtualColFTSScoreID, col.ID, tc.sql)
-			}
-		}
-	})
 	tk.MustExec(`create table t_multi(
 		id int primary key, a text, b text collate utf8mb4_bin, c text, d text collate utf8mb4_0900_bin,
 		fulltext key ft_multi(
@@ -390,6 +347,62 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 	testkit.SetTiFlashReplica(t, dom, "test", "t_common")
 	testkit.SetTiFlashReplica(t, dom, "test", "t_rowid")
 
+	t.Run("score and TopK sent to TiFlash", func(t *testing.T) {
+		const (
+			match     = "fts_match_word('starter', title)"
+			multi     = "fts_match_word('starter', a, b)"
+			unbounded = ^uint32(0)
+		)
+		for _, tc := range []struct {
+			sql   string
+			score bool
+			topK  uint32
+		}{
+			{"select count(*) from t1 where " + match, false, unbounded},
+			{"select * from t1 where " + match, false, unbounded},
+			{"select " + match + " from t1 where " + match, true, unbounded},
+			{"select " + match + ", id, " + match + " from t1 where " + match, true, unbounded},
+			{"select id from t1 where " + match + " order by " + match + " desc limit 1", true, 1},
+			{"select " + match + " as score, count(*) from t1 where " + match + " and length(body) > 0 group by score limit 2", true, unbounded},
+			{"select count(*) from (select " + match + " as score from t1 where " + match + " group by score) s", true, unbounded},
+			{"select id from t1 where " + match + " and fts_match_word('second', title)", false, unbounded},
+			{"select id, " + match + " as score from t1 where " + match + " limit 3", true, unbounded},
+			{"select id, " + match + " as score from t1 where " + match + " order by " + match + " desc limit 3", true, 3},
+			{"select fts_score(), " + match + " from t1 where " + match, true, unbounded},
+			{"select fts_score() from t1 where " + match + " or fts_match_word('second', title)", true, unbounded},
+			{"select id from t1 where " + match + " order by fts_score() desc", true, unbounded},
+			{"select id from (select id, fts_score() as s from t1 where " + match + ") t", false, unbounded},
+			{"select a from t_common where " + match + " order by " + match + " desc limit 7 offset 3", true, 10},
+			{"select _tidb_rowid from t_rowid where " + match + " order by " + match + " asc limit 2", true, unbounded},
+			// OFFSET + LIMIT must saturate rather than wrap to a small TopK.
+			{"select id from t1 where " + match + " order by " + match + " desc limit 7 offset 4294967294", true, unbounded},
+			// Ties and residual filters must be resolved before limiting the rows.
+			{"select id from t1 where " + match + " order by " + match + " desc, id limit 2", true, unbounded},
+			{"select id from t1 where " + match + " and length(body)>1 order by " + match + " desc limit 2", true, unbounded},
+			{"select id from t_multi where " + multi + " and d in ('a','b')", false, unbounded},
+			{"select fts_match_word('starter', a with parser standard, b with parser ngram) score from t_multi where " + multi + " order by score desc limit 3", true, 3},
+		} {
+			scans := explainFTSScans(t, tk, tc.sql)
+			require.Len(t, scans, 1, tc.sql)
+			checkFTSRequest(t, tk, scans[0], tc.score, tc.topK, tc.sql)
+		}
+	})
+	t.Run("only the ranked union branch needs scores", func(t *testing.T) {
+		const sql = `(select id from t1 where fts_match_word('hello', title)
+			order by fts_match_word('hello', title) desc limit 2)
+			union all select id from t2 where fts_match_word('world', title)`
+		scans := explainFTSScans(t, tk, sql)
+		require.Len(t, scans, 2)
+		require.ElementsMatch(t, []string{"t1", "t2"}, []string{scans[0].Table.Name.L, scans[1].Table.Name.L})
+		for _, scan := range scans {
+			if scan.Table.Name.L == "t1" {
+				checkFTSRequest(t, tk, scan, true, 2, sql)
+			} else {
+				checkFTSRequest(t, tk, scan, false, ^uint32(0), sql)
+			}
+		}
+	})
+
 	plan := strings.Join(testdata.ConvertRowsToStrings(tk.MustQuery(
 		"explain format='brief' select id from t_multi where fts_match_word('foo',a) and b like 'abcd%wxyz' order by fts_match_word('foo',a) desc limit 10",
 	).Rows()), "\n")
@@ -447,6 +460,35 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 	tk.MustQuery("select @@last_plan_from_cache").Check(testkit.Rows("0"))
 	tk.MustExec("deallocate prepare fts_path_parameter")
 
+	// The same parameter can switch between exact access, a lossy prefilter
+	// and a residual-only predicate. Only exact access permits index TopK.
+	tk.MustExec(`prepare fts_path_score_parameter from "explain format='brief'
+		select id, fts_match_word('foo', a) score from t_multi
+		where fts_match_word('foo', a) and c like ? order by score desc limit 4"`)
+	for _, tc := range []struct {
+		pattern, prefix string
+		exact           bool
+	}{
+		{"/first/path/%", "/first/path/", true},
+		{"/second/pre%", "/second/", false},
+		{"%leaf", "", false},
+		{"/third/path/%", "/third/path/", true},
+	} {
+		tk.MustExec("set @fts_path_value = '" + tc.pattern + "'")
+		rows := tk.MustQuery("execute fts_path_score_parameter using @fts_path_value")
+		plan := strings.Join(testdata.ConvertRowsToStrings(rows.Rows()), "\n")
+		if tc.prefix == "" {
+			require.NotContains(t, plan, " IN test.t_multi.c")
+		} else {
+			require.Equal(t, 1, strings.Count(plan, " IN test.t_multi.c"), plan)
+			require.Contains(t, plan, tc.prefix+" IN test.t_multi.c")
+		}
+		require.Equal(t, tc.exact, strings.Contains(plan, "ftsIndex:top4 "), plan)
+		require.Equal(t, !tc.exact, strings.Contains(plan, "Selection"), plan)
+		tk.MustQuery("select @@last_plan_from_cache").Check(testkit.Rows("0"))
+	}
+	tk.MustExec("deallocate prepare fts_path_score_parameter")
+
 	for _, testCase := range []struct {
 		sql         string
 		errContains string
@@ -484,6 +526,43 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 	tk.MustExec("insert into t1 values (2, 'dirty title', 'dirty body')")
 	tk.MustContainErrMsg("explain select * from t1 where fts_match_word('hello', title)", "uncommitted changes")
 	tk.MustExec("rollback")
+}
+
+func explainFTSScans(t *testing.T, tk *testkit.TestKit, sql string) []*physicalop.PhysicalTableScan {
+	t.Helper()
+	tk.MustQuery("explain " + sql)
+	explain, ok := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain)
+	require.True(t, ok, sql)
+	var scans []*physicalop.PhysicalTableScan
+	for _, op := range core.FlattenPhysicalPlan(explain.TargetPlan, false).Main {
+		if scan, ok := op.Origin.(*physicalop.PhysicalTableScan); ok {
+			scans = append(scans, scan)
+		}
+	}
+	return scans
+}
+
+func checkFTSRequest(t *testing.T, tk *testkit.TestKit, scan *physicalop.PhysicalTableScan, score bool, topK uint32, sql string) {
+	t.Helper()
+	require.True(t, scan.HasFullTextIndexPushDown(), sql)
+	pb, err := scan.ToPB(tk.Session().GetBuildPBCtx(), scan.StoreType)
+	require.NoError(t, err, sql)
+	require.NotNil(t, pb.TblScan, sql)
+	require.Len(t, pb.TblScan.UsedColumnarIndexes, 1, sql)
+	query := pb.TblScan.UsedColumnarIndexes[0].GetFtsQueryInfo()
+	require.NotNil(t, query, sql)
+	require.Equal(t, topK, query.GetTopK(), sql)
+	want := tipb.FTSQueryType_FTSQueryTypeNoScore
+	if score {
+		want = tipb.FTSQueryType_FTSQueryTypeWithScore
+	}
+	require.Equal(t, want, query.QueryType, sql)
+	// Even repeated projections must read a single trailing score column.
+	cols := pb.TblScan.Columns
+	require.NotEmpty(t, cols, sql)
+	for i, col := range cols {
+		require.Equal(t, score && i == len(cols)-1, col.ColumnId == model.VirtualColFTSScoreID, sql)
+	}
 }
 
 func TestTiFlashFTSPathUsesPrimaryIndexForCommonHandleRange(t *testing.T) {

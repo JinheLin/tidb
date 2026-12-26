@@ -1,0 +1,129 @@
+# A document matching both fields must be returned once. NULL and empty
+# fields must not suppress matches in the other field.
+drop table if exists fts_docs;
+create table fts_docs (
+    id int primary key,
+    tenant bigint,
+    title text,
+    body text,
+    path text collate utf8mb4_bin,
+    code text collate utf8mb4_bin,
+    fulltext key ft (
+        title with (standard),
+        body with (standard),
+        tenant with (exact),
+        path with (path_hierarchy(delimiter='/')),
+        code with (ngram(min_gram=3, max_gram=3, granularity='char'))
+    )
+);
+insert into fts_docs values
+    (1, 10, 'alpha', null, '/docs/alpha/a', 'abc123xyz'),
+    (2, 10, null, 'ALPHA', '/docs/beta/b', 'xyz123abc'),
+    (3, 20, 'beta alpha', 'alpha', '/docs/alpha/c', 'abcxyz'),
+    (4, 20, 'beta', 'gamma', '/docs/alpha/d', 'abc123xyz'),
+    (5, 10, null, null, null, null),
+    (6, 10, 'alphabet', '', '/docs/alpha/e', 'abc123xyz'),
+    (7, null, '', 'alpha beta', '/docs/archive/f', 'xabcxyz'),
+    (8, 30, 'alpha', 'gamma', '/docset/alpha/g', 'abcxyz1');
+--wait_tiflash_replica_ready
+
+select id from fts_docs where fts_match_word('alpha', title) order by id;
+select id from fts_docs where fts_match_word('alpha', body) order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) order by id;
+select id from fts_docs where fts_match_word('alpha', body with parser standard, title with parser standard) order by id;
+select count(*), count(tenant), count(title), count(body) from fts_docs where fts_match_word('alpha', title, body);
+select tenant, count(*) from fts_docs where fts_match_word('alpha', title, body) group by tenant order by tenant;
+select count(*) from fts_docs where fts_match_word('missing', title, body);
+select count(*) from fts_docs where fts_match_word('', title, body);
+select id from fts_docs where fts_match_word('alpha', title, body) and 1 = 0;
+select id from fts_docs where fts_match_word('beta', title) or fts_match_word('gamma', body) order by id;
+select id from fts_docs where (fts_match_word('alpha', title) or fts_match_word('beta', body))
+    and tenant in (10, 20) order by id;
+select id from fts_docs where (fts_match_word('alpha', title) and fts_match_word('alpha', body))
+    or (fts_match_word('beta', title) and not fts_match_word('gamma', body)) order by id;
+
+# Exact and range filters on different columns of the same scan.
+select id from fts_docs where fts_match_word('alpha', title, body) and tenant in (20, 10, 10) order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and tenant in (null, 10) order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and tenant not in (null, 10) order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and tenant is null order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and id between 2 and 7 and tenant >= 20 order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and (tenant = 20 or id = 7) order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and tenant = 10 and path like '/docs/alpha/%' order by id;
+
+# A path ancestor or the presence of both ngrams alone does not prove LIKE.
+# Row 2 contains the grams in reverse order, 7 and 8 fail the anchors.
+select id from fts_docs where fts_match_word('alpha', title, body) and path like '/docs/%' order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and path like '/docs/a%' order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and path like '/docs/alpha/_' order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and code like 'abc___xyz' order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and code like 'abc%xyz' order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and code not like 'abc%xyz' order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) and (code like 'abc%xyz' or path like '/docs/beta/%') order by id;
+
+# Both projections read the same score. Break ties between rows 1, 2 and 8 by id.
+select id, fts_match_word('alpha', title, body) as s1, fts_match_word('alpha', title, body) as s2
+    from fts_docs where fts_match_word('alpha', title, body)
+    order by s1 desc, id limit 5;
+select group_concat(id order by id) as ids from (
+    select id from fts_docs where fts_match_word('alpha', title, body) and code like 'abc%xyz'
+    order by fts_match_word('alpha', title, body) desc limit 2
+) ranked;
+select id from fts_docs where fts_match_word('alpha', title, body) order by fts_match_word('alpha', title, body) desc limit 2 offset 5;
+select id from fts_docs where fts_match_word('alpha', title, body) and id between 5 and 7
+    order by fts_match_word('alpha', title, body) desc limit 1;
+select id, dense_rank() over (partition by tenant order by id) as rk
+    from fts_docs where fts_match_word('alpha', title, body) order by id;
+
+# Each scan must own its search expression, including both branches of a self-join.
+select a.id from fts_docs a join fts_docs b on a.id = b.id
+    where fts_match_word('alpha', a.title) and fts_match_word('alpha', b.body) order by a.id;
+select id from fts_docs where id in (
+    select id from fts_docs where fts_match_word('alpha', title, body) and tenant = 10
+) order by id;
+select id from fts_docs where fts_match_word('alpha', title)
+union all select id from fts_docs where fts_match_word('alpha', body) order by id;
+select a.id from fts_docs a left join (
+    select id from fts_docs where fts_match_word('alpha', title, body)
+) b on a.id = b.id where b.id is null order by a.id;
+with matches as (select id, tenant from fts_docs where fts_match_word('alpha', title, body))
+select a.id, b.id from matches a join matches b on a.tenant = b.tenant and a.id < b.id order by a.id, b.id;
+
+# Rebind the path before choosing TopK. Alternate exact, lossy and suffix patterns.
+prepare fts_path from 'select group_concat(id order by id) as ids, count(*) as n from (
+    select id, fts_match_word("alpha", title, body) as score from fts_docs
+    where fts_match_word("alpha", title, body) and path like ? order by score desc limit 2
+) ranked';
+set @pattern = '/docs/alpha/%';
+execute fts_path using @pattern;
+set @pattern = '/docs/b%';
+execute fts_path using @pattern;
+set @pattern = '%/g';
+execute fts_path using @pattern;
+set @pattern = '/unknown/%';
+execute fts_path using @pattern;
+set @pattern = '/docs/alpha/%';
+execute fts_path using @pattern;
+deallocate prepare fts_path;
+
+# Reuse the same query with a full page, a partial page and LIMIT 0.
+prepare fts_page from 'select count(*) as n from (
+    select id from fts_docs where fts_match_word("alpha", title, body)
+    order by fts_match_word("alpha", title, body) desc limit ? offset ?
+) ranked';
+set @n = 3, @off = 0;
+execute fts_page using @n, @off;
+set @n = 3, @off = 4;
+execute fts_page using @n, @off;
+set @n = 0, @off = 0;
+execute fts_page using @n, @off;
+deallocate prepare fts_page;
+
+# Replacing one matching field with another must not leave stale hits.
+update fts_docs set title = 'beta', body = 'alpha' where id = 1;
+update fts_docs set body = 'gamma' where id = 2;
+delete from fts_docs where id = 3;
+select id from fts_docs where fts_match_word('alpha', title) order by id;
+select id from fts_docs where fts_match_word('alpha', body) order by id;
+select id from fts_docs where fts_match_word('alpha', title, body) order by id;
+drop table fts_docs;
