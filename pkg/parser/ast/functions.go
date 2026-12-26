@@ -634,12 +634,21 @@ type FTSMatchOptions struct {
 
 // Set validates one named literal. Option names and operators are case insensitive.
 func (o *FTSMatchOptions) Set(function, name string, value any) error {
-	if function == FTSMatchPhrase {
-		if !strings.EqualFold(name, "slop") {
-			return errors.Errorf("unknown FTS_MATCH_PHRASE option %s", name)
+	option := strings.ToLower(name)
+	duplicate := func() error { return errors.Errorf("duplicate %s option %s", strings.ToUpper(function), name) }
+	switch {
+	case option == "last_as_prefix":
+		if o.LastAsPrefix != nil {
+			return duplicate()
 		}
+		prefix, ok := value.(bool)
+		if !ok {
+			return errors.Errorf("%s last_as_prefix must be TRUE or FALSE", strings.ToUpper(function))
+		}
+		o.LastAsPrefix = &prefix
+	case function == FTSMatchPhrase && option == "slop":
 		if o.Slop != nil {
-			return errors.New("duplicate FTS_MATCH_PHRASE option slop")
+			return duplicate()
 		}
 		slop, ok := value.(int64)
 		if !ok || slop < 0 || slop > int64(^uint32(0)) {
@@ -647,12 +656,7 @@ func (o *FTSMatchOptions) Set(function, name string, value any) error {
 		}
 		n := uint32(slop)
 		o.Slop = &n
-		return nil
-	}
-
-	duplicate := func() error { return errors.Errorf("duplicate FTS_MATCH_WORD option %s", name) }
-	switch strings.ToLower(name) {
-	case "operator":
+	case function == FTSMatchWord && option == "operator":
 		if o.Operator != "" {
 			return duplicate()
 		}
@@ -662,7 +666,7 @@ func (o *FTSMatchOptions) Set(function, name string, value any) error {
 			return errors.New("FTS_MATCH_WORD operator must be 'AND' or 'OR'")
 		}
 		o.Operator = operator
-	case "distance":
+	case function == FTSMatchWord && option == "distance":
 		if o.Distance != nil {
 			return duplicate()
 		}
@@ -671,17 +675,11 @@ func (o *FTSMatchOptions) Set(function, name string, value any) error {
 			return errors.New("FTS_MATCH_WORD distance must be 0, 1 or 2")
 		}
 		o.Distance = &distance
-	case "last_as_prefix":
-		if o.LastAsPrefix != nil {
-			return duplicate()
-		}
-		prefix, ok := value.(bool)
-		if !ok {
-			return errors.New("FTS_MATCH_WORD last_as_prefix must be TRUE or FALSE")
-		}
-		o.LastAsPrefix = &prefix
 	default:
-		return errors.Errorf("unknown FTS_MATCH_WORD option %s", name)
+		return errors.Errorf("unknown %s option %s", strings.ToUpper(function), name)
+	}
+	if o.Slop != nil && *o.Slop > 0 && o.LastAsPrefix != nil && *o.LastAsPrefix {
+		return errors.New("FTS_MATCH_PHRASE does not support positive slop with last_as_prefix => TRUE")
 	}
 	return nil
 }

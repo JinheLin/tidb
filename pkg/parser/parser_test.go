@@ -7852,6 +7852,16 @@ func TestFulltextSearch(t *testing.T) {
 			restore: "SELECT FTS_MATCH_PHRASE(_UTF8MB4'東京', `slop` WITH PARSER JAPANESE, SLOP => 4294967295) FROM `t`",
 		},
 		{
+			src:     "SELECT fts_match_phrase('fast rec', a, last_as_prefix => TRUE, slop => 0) FROM t",
+			ok:      true,
+			restore: "SELECT FTS_MATCH_PHRASE(_UTF8MB4'fast rec', `a`, SLOP => 0, LAST_AS_PREFIX => TRUE) FROM `t`",
+		},
+		{
+			src:     "SELECT fts_match_phrase('東京 京', last_as_prefix WITH PARSER JAPANESE, SLOP => 2, LAST_AS_PREFIX => false) FROM t",
+			ok:      true,
+			restore: "SELECT FTS_MATCH_PHRASE(_UTF8MB4'東京 京', `last_as_prefix` WITH PARSER JAPANESE, SLOP => 2, LAST_AS_PREFIX => FALSE) FROM `t`",
+		},
+		{
 			src:     "SELECT fts_match_word('revov', title, body WITH PARSER EXACT, LAST_AS_PREFIX => true, operator => 'and', distance => 1) FROM t",
 			ok:      true,
 			restore: "SELECT FTS_MATCH_WORD(_UTF8MB4'revov', `title`, `body` WITH PARSER EXACT, OPERATOR => 'AND', DISTANCE => 1, LAST_AS_PREFIX => TRUE) FROM `t`",
@@ -7885,7 +7895,10 @@ func TestFulltextSearch(t *testing.T) {
 		"slop => 1", "a, slop => -1", "a, slop => 1.5", "a, slop => 4294967296",
 		"a, slop => TRUE", "a, slop => '1'", "a, slop => ?", "a, slop => a",
 		"a, distance => 1", "a, operator => 'OR'", "a, slop => 1, SLOP => 2",
-		"a, last_as_prefix => TRUE", "a, last_as_prefix => FALSE", "a, slop => 1, b",
+		"a, slop => 1, b", "a, last_as_prefix => TRUE, b", "last_as_prefix => TRUE",
+		"a, last_as_prefix => 'TRUE'", "a, last_as_prefix => 1", "a, last_as_prefix => ?",
+		"a, last_as_prefix => FALSE, LAST_AS_PREFIX => TRUE",
+		"a, slop => 1, last_as_prefix => TRUE", "a, last_as_prefix => TRUE, slop => 1",
 	} {
 		_, err := p.ParseOneStmt("SELECT fts_match_phrase('a b', "+args+") FROM t", "", "")
 		require.Error(t, err, args)
