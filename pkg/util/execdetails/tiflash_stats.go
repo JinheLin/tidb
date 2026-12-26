@@ -31,10 +31,162 @@ import (
 
 // TiflashStats contains tiflash execution stats.
 type TiflashStats struct {
+	fts                 *ftsScanStats
 	scanContext         TiFlashScanContext
 	columnarScanContext TiFlashColumnarScanContext
 	waitSummary         TiFlashWaitSummary
 	networkSummary      TiFlashNetworkTrafficSummary
+}
+
+// FTS counters are optional even when the ordinary columnar summary is present.
+// An observed zero on an empty scan is different from a legacy task with no FTS
+// instrumentation. Allocate the counters only for a reporting executor.
+type ftsScanStats struct {
+	tokensKnown                     bool
+	indexQueryTimeSumNs             uint64
+	shardCount                      uint64
+	fullFallbackShardCount          uint64
+	tantivyIndexCount               uint64
+	mergeMvccTimeSumNs              uint64
+	mergeMvccOutputCount            uint64
+	indexHitCount                   uint64
+	unindexedReadCount              uint64
+	fallbackEvalCount               uint64
+	fallbackEvalTimeSumNs           uint64
+	fallbackMatchCount              uint64
+	ftsCandidateCount               uint64
+	rowLookupTimeSumNs              uint64
+	usedRowLookup                   bool
+	shardQueryTimeSumNs             uint64
+	fullFallbackQueryTimeSumNs      uint64
+	unindexedReadTimeSumNs          uint64
+	queryTokenCount                 uint64
+	rowLookupCount                  uint64
+	tantivySegmentCount             uint64
+	expandedTermCount               uint64
+	topKOutputCount                 uint64
+	tokenizeTimeSumNs               uint64
+	bm25StatsTimeSumNs              uint64
+	scoreTimeSumNs                  uint64
+	topKTimeSumNs                   uint64
+	tantivyMatchCount               uint64
+	indexSourceVisibleCount         uint64
+	indexCrossSourceMvccInputCount  uint64
+	indexCrossSourceMvccOutputCount uint64
+	indexCrossSourceMvccTimeSumNs   uint64
+	indexPrepareTimeSumNs           uint64
+}
+
+func (s *TiflashStats) mergeFTSSummary(pb *tipb.FTSExecutionSummary) {
+	s.mergeFTS(&ftsScanStats{
+		tokensKnown:                     pb.QueryTokenCount != nil,
+		indexQueryTimeSumNs:             pb.GetIndexQueryTimeSumNs(),
+		shardCount:                      pb.GetShardCount(),
+		fullFallbackShardCount:          pb.GetFullFallbackShardCount(),
+		tantivyIndexCount:               pb.GetTantivyIndexCount(),
+		mergeMvccTimeSumNs:              pb.GetMergeMvccTimeSumNs(),
+		mergeMvccOutputCount:            pb.GetMergeMvccOutputCount(),
+		indexHitCount:                   pb.GetIndexHitCount(),
+		unindexedReadCount:              pb.GetUnindexedReadCount(),
+		fallbackEvalCount:               pb.GetFallbackEvalCount(),
+		fallbackEvalTimeSumNs:           pb.GetFallbackEvalTimeSumNs(),
+		fallbackMatchCount:              pb.GetFallbackMatchCount(),
+		ftsCandidateCount:               pb.GetFtsCandidateCount(),
+		rowLookupTimeSumNs:              pb.GetRowLookupTimeSumNs(),
+		usedRowLookup:                   pb.GetUsedRowLookup(),
+		shardQueryTimeSumNs:             pb.GetShardQueryTimeSumNs(),
+		fullFallbackQueryTimeSumNs:      pb.GetFullFallbackQueryTimeSumNs(),
+		unindexedReadTimeSumNs:          pb.GetUnindexedReadTimeSumNs(),
+		queryTokenCount:                 pb.GetQueryTokenCount(),
+		rowLookupCount:                  pb.GetRowLookupCount(),
+		tantivySegmentCount:             pb.GetTantivySegmentCount(),
+		expandedTermCount:               pb.GetExpandedTermCount(),
+		topKOutputCount:                 pb.GetTopKOutputCount(),
+		tokenizeTimeSumNs:               pb.GetTokenizeTimeSumNs(),
+		bm25StatsTimeSumNs:              pb.GetBm25StatsTimeSumNs(),
+		scoreTimeSumNs:                  pb.GetScoreTimeSumNs(),
+		topKTimeSumNs:                   pb.GetTopKTimeSumNs(),
+		tantivyMatchCount:               pb.GetTantivyMatchCount(),
+		indexSourceVisibleCount:         pb.GetIndexSourceVisibleCount(),
+		indexCrossSourceMvccInputCount:  pb.GetIndexCrossSourceMvccInputCount(),
+		indexCrossSourceMvccOutputCount: pb.GetIndexCrossSourceMvccOutputCount(),
+		indexCrossSourceMvccTimeSumNs:   pb.GetIndexCrossSourceMvccTimeSumNs(),
+		indexPrepareTimeSumNs:           pb.GetIndexPrepareTimeSumNs(),
+	})
+}
+
+func (s *TiflashStats) mergeFTS(next *ftsScanStats) {
+	if next == nil {
+		return
+	}
+	if s.fts == nil {
+		clone := *next
+		s.fts = &clone
+		return
+	}
+	// Query tokens describe the same expression on every task. Times measure
+	// accumulated work (some stages overlap), not wall time.
+	f := s.fts
+	// Keep a missing or inconsistent count unknown across subsequent merges.
+	if f.shardCount == 0 {
+		f.queryTokenCount, f.tokensKnown = next.queryTokenCount, next.tokensKnown
+	} else if next.shardCount > 0 && (!next.tokensKnown || f.queryTokenCount != next.queryTokenCount) {
+		f.tokensKnown = false
+	}
+	f.indexQueryTimeSumNs += next.indexQueryTimeSumNs
+	f.shardCount += next.shardCount
+	f.fullFallbackShardCount += next.fullFallbackShardCount
+	f.tantivyIndexCount += next.tantivyIndexCount
+	f.mergeMvccTimeSumNs += next.mergeMvccTimeSumNs
+	f.mergeMvccOutputCount += next.mergeMvccOutputCount
+	f.indexHitCount += next.indexHitCount
+	f.unindexedReadCount += next.unindexedReadCount
+	f.fallbackEvalCount += next.fallbackEvalCount
+	f.fallbackEvalTimeSumNs += next.fallbackEvalTimeSumNs
+	f.fallbackMatchCount += next.fallbackMatchCount
+	f.ftsCandidateCount += next.ftsCandidateCount
+	f.rowLookupTimeSumNs += next.rowLookupTimeSumNs
+	f.usedRowLookup = f.usedRowLookup || next.usedRowLookup
+	f.shardQueryTimeSumNs += next.shardQueryTimeSumNs
+	f.fullFallbackQueryTimeSumNs += next.fullFallbackQueryTimeSumNs
+	f.unindexedReadTimeSumNs += next.unindexedReadTimeSumNs
+	f.rowLookupCount += next.rowLookupCount
+	f.tantivySegmentCount += next.tantivySegmentCount
+	f.expandedTermCount += next.expandedTermCount
+	f.topKOutputCount += next.topKOutputCount
+	f.tokenizeTimeSumNs += next.tokenizeTimeSumNs
+	f.bm25StatsTimeSumNs += next.bm25StatsTimeSumNs
+	f.scoreTimeSumNs += next.scoreTimeSumNs
+	f.topKTimeSumNs += next.topKTimeSumNs
+	f.tantivyMatchCount += next.tantivyMatchCount
+	f.indexSourceVisibleCount += next.indexSourceVisibleCount
+	f.indexCrossSourceMvccInputCount += next.indexCrossSourceMvccInputCount
+	f.indexCrossSourceMvccOutputCount += next.indexCrossSourceMvccOutputCount
+	f.indexCrossSourceMvccTimeSumNs += next.indexCrossSourceMvccTimeSumNs
+	f.indexPrepareTimeSumNs += next.indexPrepareTimeSumNs
+}
+
+func (f *ftsScanStats) String() string {
+	var b strings.Builder
+	duration := func(ns uint64) string { return FormatDuration(time.Duration(ns)) }
+	tokens := "?"
+	if f.tokensKnown {
+		tokens = strconv.FormatUint(f.queryTokenCount, 10)
+	}
+	fmt.Fprintf(&b, "fts:{tokens:%s, expanded_terms:%d, tokenize:%s, shards:%d, shard_time:%s, full_fallback_shards:%d, full_fallback_time:%s",
+		tokens, f.expandedTermCount, duration(f.tokenizeTimeSumNs), f.shardCount, duration(f.shardQueryTimeSumNs),
+		f.fullFallbackShardCount, duration(f.fullFallbackQueryTimeSumNs))
+	fmt.Fprintf(&b, ", index:{indexes:%d, segments:%d, matches:%d, visible:%d, mvcc_in:%d, mvcc_out:%d, hits:%d, prepare:%s, search:%s, mvcc:%s, bm25_stats:%s, score:%s}",
+		f.tantivyIndexCount, f.tantivySegmentCount, f.tantivyMatchCount, f.indexSourceVisibleCount,
+		f.indexCrossSourceMvccInputCount, f.indexCrossSourceMvccOutputCount, f.indexHitCount,
+		duration(f.indexPrepareTimeSumNs), duration(f.indexQueryTimeSumNs), duration(f.indexCrossSourceMvccTimeSumNs),
+		duration(f.bm25StatsTimeSumNs), duration(f.scoreTimeSumNs))
+	fmt.Fprintf(&b, ", fallback:{read_rows:%d, read:%s, evaluated:%d, matched:%d, eval:%s}, merge:{rows:%d, time:%s}",
+		f.unindexedReadCount, duration(f.unindexedReadTimeSumNs), f.fallbackEvalCount, f.fallbackMatchCount,
+		duration(f.fallbackEvalTimeSumNs), f.mergeMvccOutputCount, duration(f.mergeMvccTimeSumNs))
+	fmt.Fprintf(&b, ", candidates:%d, topk:{output:%d, time:%s}, lookup:{used:%t, rows:%d, time:%s}}",
+		f.ftsCandidateCount, f.topKOutputCount, duration(f.topKTimeSumNs), f.usedRowLookup, f.rowLookupCount, duration(f.rowLookupTimeSumNs))
+	return b.String()
 }
 
 // TiFlashColumnarScanContext is used to express the table scan information in tiflash columnar read path.
