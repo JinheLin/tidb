@@ -728,9 +728,12 @@ func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normaliz
 			result += " IN " + strings.Join(fields, ", ")
 		}
 		if phrase {
-			var slop strings.Builder
-			redact.WriteRedact(&slop, strconv.FormatUint(uint64(clause.Slop), 10), redactMode)
-			result = "PHRASE(" + result + ", slop=" + slop.String() + ")"
+			var options strings.Builder
+			options.WriteString(", slop=")
+			redact.WriteRedact(&options, strconv.FormatUint(uint64(clause.Slop), 10), redactMode)
+			options.WriteString(", last_as_prefix=")
+			redact.WriteRedact(&options, strconv.FormatBool(clause.LastAsPrefix), redactMode)
+			result = "PHRASE(" + result + options.String() + ")"
 		}
 	case tipb.ScalarFuncSig_LogicalAnd, tipb.ScalarFuncSig_LogicalOr:
 		operator := " AND "

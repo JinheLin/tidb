@@ -4003,21 +4003,20 @@ func ftsMatchParserArg(call *ast.FuncCallExpr) (*expression.Constant, error) {
 			return nil, plannererrors.ErrWrongUsage.FastGen("%s fields must be columns", strings.ToUpper(call.FnName.L))
 		}
 	}
+	opts := call.FTSOptions
+	lastAsPrefix := opts != nil && opts.LastAsPrefix != nil && *opts.LastAsPrefix
 	if call.FnName.L == ast.FTSMatchPhrase {
 		var slop uint32
-		if opts := call.FTSOptions; opts != nil && opts.Slop != nil {
+		if opts != nil && opts.Slop != nil {
 			slop = *opts.Slop
 		}
-		return expression.NewFTSMatchPhraseArg(names, slop)
+		return expression.NewFTSMatchPhraseArg(names, slop, lastAsPrefix)
 	}
-	var options expression.FTSWordOptions
-	if opts := call.FTSOptions; opts != nil {
+	options := expression.FTSWordOptions{LastAsPrefix: lastAsPrefix}
+	if opts != nil {
 		options.Operator = opts.Operator
 		if opts.Distance != nil {
 			options.Distance = *opts.Distance
-		}
-		if opts.LastAsPrefix != nil {
-			options.LastAsPrefix = *opts.LastAsPrefix
 		}
 	}
 	return expression.NewFTSMatchWordArg(names, options)
