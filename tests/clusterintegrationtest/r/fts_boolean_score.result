@@ -30,4 +30,11 @@ join (select id, fts_match_word('alpha', title) as single_score from fts_boolean
 where fts_match_word('alpha', title)) a using (id) order by id;
 id	same_score
 2	1
+select n, score > 0 as positive from (
+select fts_match_word('alpha', title) as score, count(*) as n
+from fts_boolean_score where fts_match_word('alpha', title) group by score
+) scored order by n;
+n	positive
+1	1
+2	1
 drop table fts_boolean_score;
