@@ -227,12 +227,34 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 				name+" contains duplicate field")
 		}
 	})
+	t.Run("phrase prefix binding and score matching", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		const prefix = "fts_match_phrase('fast rec', a, last_as_prefix => true)"
+		const exact = "fts_match_phrase('fast rec', a)"
+		const word = "fts_match_word('fast rec', a, last_as_prefix => true)"
+		tk.MustQuery("explain select fts_match_phrase('fast rec', a, last_as_prefix => false) from t_multi where " + exact)
+		tk.MustQuery("explain select fts_match_phrase('fast rec', a, slop => 0, last_as_prefix => true) from t_multi where " + prefix)
+		for _, mismatch := range []string{exact, word} {
+			tk.MustContainErrMsg("explain select "+mismatch+" from t_multi where "+prefix, "must match the one in WHERE")
+			tk.MustContainErrMsg("explain select id from t_multi where "+prefix+" order by "+mismatch+" desc limit 1", "must match the one in WHERE")
+		}
+		tk.MustQuery("explain select " + prefix + " from t_multi where " + prefix + " and not " + word + " order by " + prefix + " desc limit 2")
+		explain := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain)
+		for _, op := range core.FlattenPhysicalPlan(explain.TargetPlan, false).Main {
+			if scan, ok := op.Origin.(*physicalop.PhysicalTableScan); ok {
+				require.Contains(t, scan.ExplainInfo(), "ftsIndex:top2 (PHRASE(fast rec IN test.t_multi.a WITH PARSER STANDARD, slop=0, last_as_prefix=true) AND filter(NOT(")
+				require.Contains(t, scan.ExplainNormalizedInfo(), "PHRASE(? IN test.t_multi.a WITH PARSER STANDARD, slop=?, last_as_prefix=?)")
+				return
+			}
+		}
+		t.Fatal("missing full-text scan")
+	})
 	t.Run("phrase binding and score matching", func(t *testing.T) {
 		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
 		const phrase = "fts_match_phrase('fast recovery', a with parser standard, slop => 2)"
 		const exact = "fts_match_phrase('fast recovery', a)"
 		const word = "fts_match_word('fast recovery', a)"
-		const phrasePlan = "PHRASE(fast recovery IN test.t_multi.a WITH PARSER STANDARD, slop=2)"
+		const phrasePlan = "PHRASE(fast recovery IN test.t_multi.a WITH PARSER STANDARD, slop=2, last_as_prefix=false)"
 		const wordPlan = "fast recovery IN test.t_multi.a"
 		tk.MustQuery("explain format='brief' select id, " + phrase + " as score from t_multi where " + phrase + " order by score desc limit 3").
 			CheckContain("ftsIndex:top3 " + phrasePlan + "->_FTS_SCORE")
@@ -264,7 +286,7 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 		explain := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain)
 		for _, op := range core.FlattenPhysicalPlan(explain.TargetPlan, false).Main {
 			if scan, ok := op.Origin.(*physicalop.PhysicalTableScan); ok {
-				require.Contains(t, scan.ExplainNormalizedInfo(), "PHRASE(? IN test.t_multi.a WITH PARSER STANDARD, slop=?)")
+				require.Contains(t, scan.ExplainNormalizedInfo(), "PHRASE(? IN test.t_multi.a WITH PARSER STANDARD, slop=?, last_as_prefix=?)")
 				return
 			}
 		}

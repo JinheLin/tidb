@@ -66,7 +66,7 @@ func (o FTSMatchOptions) validFor(name string) bool {
 		return o.Slop == 0 && o.Distance >= 0 && o.Distance <= 2 && (!o.Transpositions || o.Distance > 0) &&
 			(o.Operator == "" || o.Operator == "AND" || o.Operator == "OR")
 	case ast.FTSMatchPhrase:
-		return o.Operator == "" && o.Distance == 0 && !o.Transpositions && !o.LastAsPrefix
+		return o.Operator == "" && o.Distance == 0 && !o.Transpositions && (o.Slop == 0 || !o.LastAsPrefix)
 	default:
 		return false
 	}
@@ -85,9 +85,13 @@ func NewFTSMatchWordArg(names []string, options FTSMatchOptions) (*Constant, err
 	return newFTSMatchArg(names, options)
 }
 
-// NewFTSMatchPhraseArg binds the analyzer of each field and the allowed slop.
-func NewFTSMatchPhraseArg(names []string, slop uint32) (*Constant, error) {
-	return newFTSMatchArg(names, FTSMatchOptions{Slop: slop})
+// NewFTSMatchPhraseArg binds the analyzer of each field and the phrase options.
+func NewFTSMatchPhraseArg(names []string, slop uint32, lastAsPrefix bool) (*Constant, error) {
+	options := FTSMatchOptions{Slop: slop, LastAsPrefix: lastAsPrefix}
+	if !options.validFor(ast.FTSMatchPhrase) {
+		return nil, fmt.Errorf("FTS_MATCH_PHRASE does not support positive slop with last_as_prefix => TRUE")
+	}
+	return newFTSMatchArg(names, options)
 }
 
 // Keep selectors and options in a single canonical constant so cloning,
