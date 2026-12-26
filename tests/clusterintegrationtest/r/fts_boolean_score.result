@@ -37,4 +37,10 @@ from fts_boolean_score where fts_match_word('alpha', title) group by score
 n	positive
 1	1
 2	1
+select t.tenant_id from fts_boolean_score t join fts_boolean_score u
+on t.tenant_id = u.tenant_id and t.id <> u.id
+where fts_match_word('alpha', u.title)
+order by fts_match_word('alpha', u.title) desc limit 1;
+tenant_id
+17
 drop table fts_boolean_score;
