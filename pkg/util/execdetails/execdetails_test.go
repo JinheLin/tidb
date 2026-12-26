@@ -568,6 +568,83 @@ func TestColumnarScanContextStats(t *testing.T) {
 	require.NotContains(t, zeroString, "tiflash_scan:{")
 }
 
+func TestFTSExecutionSummary(t *testing.T) {
+	summary := mockExecutorExecutionSummaryForTiFlashColumnar(
+		1, 1, 1, 1,
+		1, 1, 1, 1, 256,
+		2, 12, 1,
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+		0, 0, 0,
+		"tablescan_1",
+	)
+	stats := NewRuntimeStatsColl(nil)
+	record := func(fts *tipb.FTSExecutionSummary) {
+		summary.Fts = fts
+		stats.RecordOneCopTask(1, kv.TiFlash, summary)
+	}
+	record(nil)
+	scan := stats.GetCopStats(1)
+	require.NotContains(t, scan.String(), "fts:{")
+	record(&tipb.FTSExecutionSummary{})
+	require.Contains(t, scan.String(), "fts:{tokens:?, expanded_terms:0")
+
+	// The same query can run over indexed, fallback and legacy tasks together.
+	one, two, three, ns := uint64(1), uint64(2), uint64(3), uint64(time.Millisecond)
+	used := true
+	record(&tipb.FTSExecutionSummary{
+		QueryTokenCount:     &two,
+		ShardCount:          &one,
+		TantivySegmentCount: &three,
+		TantivyMatchCount:   &three,
+		ExpandedTermCount:   &two,
+		ScoreTimeSumNs:      &ns,
+		UsedRowLookup:       &used,
+		RowLookupCount:      &one,
+		TopKOutputCount:     &two,
+	})
+	snapshot := scan.stats.Clone()
+	record(&tipb.FTSExecutionSummary{
+		QueryTokenCount:        &two,
+		ShardCount:             &one,
+		FullFallbackShardCount: &one,
+		UnindexedReadCount:     &three,
+		FallbackEvalCount:      &two,
+		FallbackMatchCount:     &one,
+		RowLookupCount:         &two,
+		TopKOutputCount:        &one,
+	})
+	record(nil)
+	out := scan.String()
+	require.Contains(t, out, "columnar_scan:{mvcc_input_rows:10")
+	require.Contains(t, out, "fts:{tokens:2, expanded_terms:2, tokenize:0s, shards:2,")
+	require.Contains(t, out, "full_fallback_shards:1")
+	require.Contains(t, out, "segments:3, matches:3")
+	require.Contains(t, out, "score:1ms")
+	require.Contains(t, out, "fallback:{read_rows:3, read:0s, evaluated:2, matched:1")
+	require.Contains(t, out, "topk:{output:3")
+	require.Contains(t, out, "lookup:{used:true, rows:3,")
+	require.Contains(t, snapshot.String(), "lookup:{used:true, rows:1,")
+
+	// A merged summary must not alias either the source or a previous clone.
+	var merged basicCopRuntimeStats
+	merged.Merge(snapshot)
+	merged.Merge(&scan.stats)
+	require.Contains(t, merged.String(), "fts:{tokens:2, expanded_terms:4")
+	require.Contains(t, merged.String(), "score:2ms")
+	require.Contains(t, merged.String(), "lookup:{used:true, rows:4,")
+	require.Contains(t, snapshot.String(), "lookup:{used:true, rows:1,")
+	require.Equal(t, out, scan.String())
+
+	record(&tipb.FTSExecutionSummary{ShardCount: &one, QueryTokenCount: &three})
+	record(&tipb.FTSExecutionSummary{ShardCount: &one, QueryTokenCount: &two})
+	require.Contains(t, scan.String(), "fts:{tokens:?,")
+
+	summary.Fts = &tipb.FTSExecutionSummary{ShardCount: &one}
+	merged.mergeExecSummary(summary)
+	require.Contains(t, merged.String(), "fts:{tokens:?,")
+}
+
 func TestRuntimeStatsWithCommit(t *testing.T) {
 	commitDetail := &util.CommitDetails{
 		GetCommitTsTime: time.Second,
