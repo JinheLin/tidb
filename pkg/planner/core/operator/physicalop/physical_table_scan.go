@@ -675,7 +675,8 @@ func (p *PhysicalTableScan) explainFullTextIndex(idx *ColumnarIndexExtra, normal
 
 	ftsIndexBuffer := &strings.Builder{}
 	ftsIndexBuffer.Grow(128)
-	if ftsQueryInfo.TopK != nil && *ftsQueryInfo.TopK < ^uint32(0) {
+	topK := ftsQueryInfo.TopK != nil && *ftsQueryInfo.TopK < ^uint32(0)
+	if topK {
 		ftsIndexBuffer.WriteString("top")
 		if normalized {
 			ftsIndexBuffer.WriteString("K")
@@ -684,10 +685,11 @@ func (p *PhysicalTableScan) explainFullTextIndex(idx *ColumnarIndexExtra, normal
 		}
 		ftsIndexBuffer.WriteString(" ")
 	}
+	var defaults []string
 	if len(ftsQueryInfo.MatchExpr) > 0 {
 		// Format a single leaf the same way as one in a boolean expression
 		// so the phrase options remain visible in either plan.
-		ftsIndexBuffer.WriteString(formatFTSMatchExprForExplain(p, ftsQueryInfo.MatchExpr[0], normalized, redactMode))
+		ftsIndexBuffer.WriteString(formatFTSMatchExprForExplain(p, ftsQueryInfo.MatchExpr[0], normalized, redactMode, &defaults))
 	} else {
 		if normalized {
 			ftsIndexBuffer.WriteString("?")
@@ -705,10 +707,36 @@ func (p *PhysicalTableScan) explainFullTextIndex(idx *ColumnarIndexExtra, normal
 		ftsIndexBuffer.WriteString("->")
 		ftsIndexBuffer.WriteString(cols[len(cols)-1].ExplainInfo(ectx))
 	}
+	if len(defaults) > 0 {
+		ftsIndexBuffer.WriteString(", wordDefaults:[")
+		ftsIndexBuffer.WriteString(strings.Join(defaults, ", "))
+		ftsIndexBuffer.WriteByte(']')
+	}
+	if ftsQueryInfo.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore {
+		ftsIndexBuffer.WriteString(", score:WithScore")
+	} else {
+		ftsIndexBuffer.WriteString(", score:NoScore")
+	}
+	if topK {
+		ftsIndexBuffer.WriteString(", topK:pushed")
+	} else {
+		ftsIndexBuffer.WriteString(", topK:not pushed")
+	}
+	// filter(...) belongs to the inverted query. Table predicates, including
+	// rechecks for lossy index filters, are applied to its results.
+	if len(p.FilterCondition) > 0 {
+		ftsIndexBuffer.WriteString(", residual:[")
+		if normalized {
+			ftsIndexBuffer.Write(expression.SortedExplainNormalizedExpressionList(p.FilterCondition))
+		} else {
+			ftsIndexBuffer.Write(expression.SortedExplainExpressionList(ectx, p.FilterCondition))
+		}
+		ftsIndexBuffer.WriteByte(']')
+	}
 	return ftsIndexBuffer.String()
 }
 
-func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normalized bool, redactMode string) string {
+func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normalized bool, redactMode string, defaults *[]string) string {
 	var result string
 	switch expr.Sig {
 	case tipb.ScalarFuncSig_FTSMatchWord, tipb.ScalarFuncSig_FTSMatchPrefix, tipb.ScalarFuncSig_FTSMatchPhrase:
@@ -722,7 +750,7 @@ func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normaliz
 		var query strings.Builder
 		redact.WriteRedact(&query, fmt.Sprint(clause.Query), redactMode)
 		phrase := expr.Sig == tipb.ScalarFuncSig_FTSMatchPhrase
-		fields := ftsExplainFields(p, clause, phrase, redactMode)
+		fields := ftsExplainFields(p, clause, phrase, redactMode, defaults)
 		result = query.String()
 		if len(fields) > 0 {
 			result += " IN " + strings.Join(fields, ", ")
@@ -742,14 +770,14 @@ func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normaliz
 		}
 		children := make([]string, 0, len(expr.Children))
 		for _, child := range expr.Children {
-			children = append(children, formatFTSMatchExprForExplain(p, *child, normalized, redactMode))
+			children = append(children, formatFTSMatchExprForExplain(p, *child, normalized, redactMode, defaults))
 		}
 		result = "(" + strings.Join(children, operator) + ")"
 	case tipb.ScalarFuncSig_UnaryNotInt, tipb.ScalarFuncSig_UnaryNotReal:
 		if len(expr.Children) != 1 {
 			return "NOT(<invalid>)"
 		}
-		result = "NOT(" + formatFTSMatchExprForExplain(p, *expr.Children[0], normalized, redactMode) + ")"
+		result = "NOT(" + formatFTSMatchExprForExplain(p, *expr.Children[0], normalized, redactMode, defaults) + ")"
 	default:
 		return "<unsupported>"
 	}
@@ -762,16 +790,13 @@ func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normaliz
 
 // Use the bound analyzer of each field, including implicit selections. Keep
 // the compact rendering for queries that use the legacy wire format.
-func ftsExplainFields(p *PhysicalTableScan, clause expression.QueryClause, phrase bool, redactMode string) []string {
+func ftsExplainFields(p *PhysicalTableScan, clause expression.QueryClause, phrase bool, redactMode string, defaults *[]string) []string {
 	options := clause.WordOptions
 	fields := make([]string, len(clause.Fields))
 	for i, field := range clause.Fields {
 		fields[i] = ftsExplainColumnName(p, field.ColID)
 		if phrase {
 			fields[i] += " WITH PARSER " + ast.GetFullTextParserTypeByName(field.IndexField).SQLName()
-			continue
-		}
-		if options == (expression.FTSWordOptions{}) {
 			continue
 		}
 		parser := ast.GetFullTextParserTypeByName(field.IndexField)
@@ -793,7 +818,15 @@ func ftsExplainFields(p *PhysicalTableScan, clause expression.QueryClause, phras
 		buf.WriteString(", last_as_prefix=")
 		redact.WriteRedact(&buf, strconv.FormatBool(options.LastAsPrefix), redactMode)
 		buf.WriteByte(']')
-		fields[i] = buf.String()
+		// A field can have several analyzers. Deduplicate the rendered binding,
+		// not the column, and leave explicit options attached to their leaf.
+		if options == (expression.FTSWordOptions{}) {
+			if !slices.Contains(*defaults, buf.String()) {
+				*defaults = append(*defaults, buf.String())
+			}
+		} else {
+			fields[i] = buf.String()
+		}
 	}
 	return fields
 }

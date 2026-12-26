@@ -196,6 +196,29 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 		)
 	)`)
 	testkit.SetTiFlashReplica(t, dom, "test", "t_multi")
+	t.Run("explain effective FTS defaults and residuals", func(t *testing.T) {
+		const match = "fts_match_word('privateword', a, b)"
+		const query = "explain format='brief' select id from t_multi where " + match
+		rows := tk.MustQuery(query)
+		plan := strings.Join(testdata.ConvertRowsToStrings(rows.Rows()), "\n")
+		require.Contains(t, plan, "a WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]")
+		require.Contains(t, plan, "b WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false]")
+		require.Contains(t, plan, "score:NoScore, topK:not pushed")
+		rows = tk.MustQuery(query + " and length(c) > 37 order by fts_score() desc limit 8")
+		plan = strings.Join(testdata.ConvertRowsToStrings(rows.Rows()), "\n")
+		require.Contains(t, plan, "score:WithScore, topK:not pushed, residual:[")
+		explain := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain)
+		for _, op := range core.FlattenPhysicalPlan(explain.TargetPlan, false).Main {
+			if scan, ok := op.Origin.(*physicalop.PhysicalTableScan); ok {
+				normal := scan.ExplainNormalizedInfo()
+				require.NotContains(t, normal, "privateword")
+				require.NotContains(t, normal, "37")
+				require.Contains(t, normal, "WITH PARSER NGRAM [operator=?, distance=?, last_as_prefix=?]")
+				return
+			}
+		}
+		t.Fatal("missing full-text scan")
+	})
 	t.Run("duplicate fields after resolving the default parser", func(t *testing.T) {
 		for _, name := range []string{"FTS_MATCH_WORD", "FTS_MATCH_PHRASE"} {
 			tk.MustContainErrMsg("explain select id from t_multi where "+name+"('fast recovery', a, a with parser standard)",
@@ -294,6 +317,7 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 					"explain format='brief' select id, fts_score() as score from t_multi where "+tc.predicate+" order by score desc limit 10",
 				).Rows()), "\n")
 				require.Contains(t, abbreviate.Replace(plan), "ftsIndex:top10 "+tc.tree+"->_FTS_SCORE")
+				require.Contains(t, plan, "score:WithScore, topK:pushed")
 			})
 		}
 		for _, tc := range []struct {
