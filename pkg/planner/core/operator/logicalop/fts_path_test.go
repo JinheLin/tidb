@@ -620,25 +620,32 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 	})
 
 	t.Run("phrase requires positions for each selected analyzer", func(t *testing.T) {
-		for _, positions := range []bool{true, false} {
+		for _, tc := range []struct {
+			positions bool
+			slop      uint32
+			prefix    bool
+		}{
+			{true, 2, false}, {false, 2, false},
+			{true, 0, true}, {false, 0, true},
+		} {
 			ds, path, col := newDataSource()
 			path.Index.FullTextInfo = &ast.FullTextIndexInfo{IndexFields: []ast.FullTextIndexFieldInfo{
 				{ColumnID: col.ID, IndexFieldOption: ast.FullTextIndexFieldOption{
 					AnalyzerType: ast.FullTextParserTypeMultilingualV1, EnableBM25: true,
 				}},
 				{ColumnID: col.ID, IndexFieldOption: ast.FullTextIndexFieldOption{
-					AnalyzerType: ast.FullTextParserTypeJapaneseV1, EnableBM25: positions,
+					AnalyzerType: ast.FullTextParserTypeJapaneseV1, EnableBM25: tc.positions,
 				}},
 			}}
 			column := ds.Schema().Columns[0]
-			arg, err := expression.NewFTSMatchPhraseArg([]string{"", "JAPANESE"}, 2)
+			arg, err := expression.NewFTSMatchPhraseArg([]string{"", "JAPANESE"}, tc.slop, tc.prefix)
 			require.NoError(t, err)
 			match := expression.NewFunctionInternal(ds.SCtx().GetExprCtx(), ast.FTSMatchPhrase,
 				types.NewFieldType(mysql.TypeDouble), expression.NewStrConst("東京 都"), column, column, arg)
 			ds.AllConds = []expression.Expression{match}
 			ds.PushedDownConds = ds.AllConds
 			err = resolveFTS(ds)
-			if !positions {
+			if !tc.positions {
 				require.ErrorContains(t, err, "requires indexed positions")
 				continue
 			}
@@ -651,7 +658,8 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 			require.Len(t, info.MatchExpr[0].Children, 3)
 			clause, err := expression.DecodeFTSQueryClause(info.MatchExpr[0])
 			require.NoError(t, err)
-			require.Equal(t, uint32(2), clause.Slop)
+			require.Equal(t, tc.slop, clause.Slop)
+			require.Equal(t, tc.prefix, clause.LastAsPrefix)
 			require.Equal(t, []expression.QueryField{
 				{ColID: col.ID, IndexField: "MULTILINGUAL_V1"},
 				{ColID: col.ID, IndexField: "JAPANESE_V1"},

@@ -259,16 +259,23 @@ func TestFTSMatchWordParserArgument(t *testing.T) {
 	require.Error(t, err)
 
 	t.Run("phrase options survive cloning and determine scoring identity", func(t *testing.T) {
-		_, err := NewFunction(ctx, ast.FTSMatchPhrase, standard.RetType,
-			NewStrConst("go go"), column, NewStrConst(`|{"last_as_prefix":true}`))
-		require.Error(t, err)
+		for _, invalid := range []string{
+			`|{"operator":"AND"}`, `|{"distance":1}`,
+			`|{"last_as_prefix":true,"slop":2}`, `|{"last_as_prefix":false}`,
+		} {
+			_, err := NewFunction(ctx, ast.FTSMatchPhrase, standard.RetType,
+				NewStrConst("go go"), column, NewStrConst(invalid))
+			require.Error(t, err, invalid)
+		}
+		_, err := NewFTSMatchPhraseArg(nil, 1, true)
+		require.ErrorContains(t, err, "positive slop")
 		_, err = NewFunction(ctx, ast.FTSMatchWord, standard.RetType,
 			NewStrConst("go go"), column, NewStrConst(`|{"slop":2}`))
 		require.Error(t, err)
 
-		phrase := func(slop uint32) (*ScalarFunction, tipb.Expr) {
+		phrase := func(slop uint32, prefix bool) (*ScalarFunction, tipb.Expr) {
 			t.Helper()
-			arg, err := NewFTSMatchPhraseArg([]string{"STANDARD"}, slop)
+			arg, err := NewFTSMatchPhraseArg([]string{"STANDARD"}, slop, prefix)
 			require.NoError(t, err)
 			fn, err := NewFunction(ctx, ast.FTSMatchPhrase, types.NewFieldType(mysql.TypeDouble),
 				NewStrConst("go go"), column, arg)
@@ -284,13 +291,23 @@ func TestFTSMatchWordParserArgument(t *testing.T) {
 			clause, err := DecodeFTSQueryClause(pb)
 			require.NoError(t, err)
 			require.Equal(t, slop, clause.Slop)
+			require.Equal(t, prefix, clause.LastAsPrefix)
 			require.NotContains(t, string(pb.Val), "word_options")
 			require.Equal(t, "STANDARD_V1", clause.Fields[0].IndexField)
 			return match, pb
 		}
-		exact, exactPB := phrase(0)
-		loose, loosePB := phrase(2)
+		exact, exactPB := phrase(0, false)
+		loose, loosePB := phrase(2, false)
+		prefix, prefixPB := phrase(0, true)
 		require.NotContains(t, string(exactPB.Val), "slop")
+		require.NotContains(t, string(exactPB.Val), "last_as_prefix")
+		require.JSONEq(t, `{"version":1,"score_mode":"inherit","query":"go go","last_as_prefix":true,
+			"fields":[{"col_id":11,"index_field":"STANDARD_V1"}]}`, string(prefixPB.Val))
+		require.False(t, exact.Equals(prefix))
+		require.NotEqual(t, exact.HashCode(), prefix.HashCode())
+		require.NotEqual(t, hash64(exact), hash64(prefix))
+		require.False(t, FTSQueryPBMatchesScoringExpr(&exactPB, prefixPB))
+		require.True(t, FTSQueryPBMatchesScoringExpr(&prefixPB, prefixPB))
 		require.JSONEq(t, `{"version":1,"score_mode":"inherit","query":"go go","slop":2,
 			"fields":[{"col_id":11,"index_field":"STANDARD_V1"}]}`, string(loosePB.Val))
 		require.False(t, exact.Equals(loose))

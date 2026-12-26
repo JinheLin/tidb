@@ -57,10 +57,23 @@ type FTSWordOptions struct {
 }
 
 // ftsMatchOptions is the canonical internal encoding of literal options.
-// The function name distinguishes WORD from PHRASE, including at defaults.
+// WORD and PHRASE share the internal last_as_prefix key. The function name
+// determines where to place it in the storage request.
 type ftsMatchOptions struct {
 	FTSWordOptions
 	Slop uint32 `json:"slop,omitempty"`
+}
+
+func (o ftsMatchOptions) validFor(name string) bool {
+	switch name {
+	case ast.FTSMatchWord:
+		return o.Slop == 0 && o.Distance >= 0 && o.Distance <= 2 &&
+			(o.Operator == "" || o.Operator == "AND" || o.Operator == "OR")
+	case ast.FTSMatchPhrase:
+		return o.Operator == "" && o.Distance == 0 && (o.Slop == 0 || !o.LastAsPrefix)
+	default:
+		return false
+	}
 }
 
 // NewFTSParserArg builds a match argument using default options.
@@ -73,9 +86,14 @@ func NewFTSMatchWordArg(names []string, options FTSWordOptions) (*Constant, erro
 	return newFTSMatchArg(names, ftsMatchOptions{FTSWordOptions: options})
 }
 
-// NewFTSMatchPhraseArg binds the analyzer of each field and the allowed slop.
-func NewFTSMatchPhraseArg(names []string, slop uint32) (*Constant, error) {
-	return newFTSMatchArg(names, ftsMatchOptions{Slop: slop})
+// NewFTSMatchPhraseArg binds the analyzer of each field and the phrase options.
+func NewFTSMatchPhraseArg(names []string, slop uint32, lastAsPrefix bool) (*Constant, error) {
+	options := ftsMatchOptions{Slop: slop}
+	options.LastAsPrefix = lastAsPrefix
+	if !options.validFor(ast.FTSMatchPhrase) {
+		return nil, fmt.Errorf("FTS_MATCH_PHRASE does not support positive slop with last_as_prefix => TRUE")
+	}
+	return newFTSMatchArg(names, options)
 }
 
 // Keep selectors and options in a single canonical constant so cloning,
@@ -117,11 +135,7 @@ func decodeFTSMatchArg(name string, expr Expression, fieldCount int) ([]string, 
 	}
 	encoded, data, hasOptions := strings.Cut(arg.Value.GetString(), "|")
 	if hasOptions {
-		if json.Unmarshal([]byte(data), &options) != nil || options == (ftsMatchOptions{}) ||
-			(name == ast.FTSMatchWord && options.Slop != 0) ||
-			(name == ast.FTSMatchPhrase && options.FTSWordOptions != (FTSWordOptions{})) ||
-			options.Distance < 0 || options.Distance > 2 ||
-			(options.Operator != "" && options.Operator != "AND" && options.Operator != "OR") {
+		if json.Unmarshal([]byte(data), &options) != nil || options == (ftsMatchOptions{}) || !options.validFor(name) {
 			return nil, options, false
 		}
 		// Reject unknown, duplicate or reordered keys in internal arguments.
@@ -236,19 +250,24 @@ func InterpretFullTextSearchExpr(expr Expression) *FTSInfo {
 		})
 	}
 
+	clause := &QueryClause{
+		Version:   FTSQueryClauseVersion,
+		ScoreMode: FtsScoreModeInherit,
+		Query:     queryText,
+		Fields:    fields,
+	}
+	if x.FuncName.L == ast.FTSMatchPhrase {
+		clause.Slop = options.Slop
+		clause.LastAsPrefix = options.LastAsPrefix
+	} else {
+		clause.WordOptions = options.FTSWordOptions
+	}
 	return &FTSInfo{
 		Query:    queryText,
 		Column:   columns[0],
 		FuncName: x.FuncName.L,
 		Columns:  columns,
-		Clause: &QueryClause{
-			Version:     FTSQueryClauseVersion,
-			ScoreMode:   FtsScoreModeInherit,
-			Query:       queryText,
-			Fields:      fields,
-			WordOptions: options.FTSWordOptions,
-			Slop:        options.Slop,
-		},
+		Clause:   clause,
 	}
 }
 
@@ -271,7 +290,9 @@ type QueryClause struct {
 	// The query fields.
 	Fields      []QueryField   `json:"fields"`
 	WordOptions FTSWordOptions `json:"word_options,omitzero"`
-	Slop        uint32         `json:"slop,omitempty"`
+	// PHRASE options are top-level fields. WORD uses WordOptions only.
+	Slop         uint32 `json:"slop,omitempty"`
+	LastAsPrefix bool   `json:"last_as_prefix,omitempty"`
 }
 
 func fullTextParserNameEqual(left, right string) bool {
@@ -488,7 +509,8 @@ func ftsQueryPBEqual(left, right *tipb.Expr) bool {
 }
 
 func ftsQueryClauseEqual(left, right QueryClause) bool {
-	if left.Version != right.Version || left.WordOptions != right.WordOptions || left.Slop != right.Slop ||
+	if left.Version != right.Version || left.WordOptions != right.WordOptions ||
+		left.Slop != right.Slop || left.LastAsPrefix != right.LastAsPrefix ||
 		normalizeFTSScoreMode(left.ScoreMode) != normalizeFTSScoreMode(right.ScoreMode) ||
 		len(left.Fields) != len(right.Fields) {
 		return false
