@@ -685,11 +685,12 @@ func (p *PhysicalTableScan) explainFullTextIndex(idx *ColumnarIndexExtra, normal
 		}
 		ftsIndexBuffer.WriteString(" ")
 	}
-	var defaults []string
+	var defaults ftsExplainWordDefaults
 	if len(ftsQueryInfo.MatchExpr) > 0 {
-		// Format a single leaf the same way as one in a boolean expression
-		// so the phrase options remain visible in either plan.
-		ftsIndexBuffer.WriteString(formatFTSMatchExprForExplain(p, ftsQueryInfo.MatchExpr[0], normalized, redactMode, &defaults))
+		root := &ftsQueryInfo.MatchExpr[0]
+		defaults.parsers = make(map[int64]string)
+		defaults.collectParsers(root)
+		ftsIndexBuffer.WriteString(formatFTSMatchExprForExplain(p, *root, normalized, redactMode, &defaults))
 	} else {
 		if normalized {
 			ftsIndexBuffer.WriteString("?")
@@ -707,9 +708,9 @@ func (p *PhysicalTableScan) explainFullTextIndex(idx *ColumnarIndexExtra, normal
 		ftsIndexBuffer.WriteString("->")
 		ftsIndexBuffer.WriteString(cols[len(cols)-1].ExplainInfo(ectx))
 	}
-	if len(defaults) > 0 {
+	if len(defaults.fields) > 0 {
 		ftsIndexBuffer.WriteString(", wordDefaults:[")
-		ftsIndexBuffer.WriteString(strings.Join(defaults, ", "))
+		ftsIndexBuffer.WriteString(strings.Join(defaults.fields, ", "))
 		ftsIndexBuffer.WriteByte(']')
 	}
 	if ftsQueryInfo.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore {
@@ -736,11 +737,39 @@ func (p *PhysicalTableScan) explainFullTextIndex(idx *ColumnarIndexExtra, normal
 	return ftsIndexBuffer.String()
 }
 
-func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normalized bool, redactMode string, defaults *[]string) string {
+type ftsExplainWordDefaults struct {
+	parsers map[int64]string // Column ID to the only bound parser, or "" for multiple parsers.
+	fields  []string
+}
+
+// Check all WORD bindings before rendering the first leaf. A column name alone
+// cannot identify the parser when a later field uses a different one.
+func (d *ftsExplainWordDefaults) collectParsers(expr *tipb.Expr) {
+	switch expr.Sig {
+	case tipb.ScalarFuncSig_FTSMatchWord, tipb.ScalarFuncSig_FTSMatchPrefix:
+		clause, err := expression.DecodeFTSQueryClause(*expr)
+		if err != nil {
+			return
+		}
+		for _, field := range clause.Fields {
+			if parser, ok := d.parsers[field.ColID]; !ok {
+				d.parsers[field.ColID] = field.IndexField
+			} else if parser != field.IndexField {
+				d.parsers[field.ColID] = ""
+			}
+		}
+	case tipb.ScalarFuncSig_LogicalAnd, tipb.ScalarFuncSig_LogicalOr, tipb.ScalarFuncSig_UnaryNotInt, tipb.ScalarFuncSig_UnaryNotReal:
+		for _, child := range expr.Children {
+			d.collectParsers(child)
+		}
+	}
+}
+
+func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normalized bool, redactMode string, defaults *ftsExplainWordDefaults) string {
 	var result string
+	clause, err := expression.DecodeFTSQueryClause(expr)
 	switch expr.Sig {
 	case tipb.ScalarFuncSig_FTSMatchWord, tipb.ScalarFuncSig_FTSMatchPrefix, tipb.ScalarFuncSig_FTSMatchPhrase:
-		clause, err := expression.DecodeFTSQueryClause(expr)
 		if err != nil {
 			return "<invalid>"
 		}
@@ -781,8 +810,7 @@ func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normaliz
 	default:
 		return "<unsupported>"
 	}
-	if metadata, err := expression.DecodeFTSQueryClause(expr); err == nil &&
-		metadata.ScoreMode == expression.FtsScoreModeFilter {
+	if err == nil && clause.ScoreMode == expression.FtsScoreModeFilter {
 		result = "filter(" + result + ")"
 	}
 	return result
@@ -790,7 +818,7 @@ func formatFTSMatchExprForExplain(p *PhysicalTableScan, expr tipb.Expr, normaliz
 
 // Use the bound analyzer of each field, including implicit selections. Keep
 // the compact rendering for queries that use the legacy wire format.
-func ftsExplainFields(p *PhysicalTableScan, clause expression.QueryClause, phrase bool, redactMode string, defaults *[]string) []string {
+func ftsExplainFields(p *PhysicalTableScan, clause expression.QueryClause, phrase bool, redactMode string, defaults *ftsExplainWordDefaults) []string {
 	options := clause.MatchOptions
 	fields := make([]string, len(clause.Fields))
 	for i, field := range clause.Fields {
@@ -818,11 +846,9 @@ func ftsExplainFields(p *PhysicalTableScan, clause expression.QueryClause, phras
 		buf.WriteString(", last_as_prefix=")
 		redact.WriteRedact(&buf, strconv.FormatBool(options.LastAsPrefix), redactMode)
 		buf.WriteByte(']')
-		// A field can have several analyzers. Deduplicate the rendered binding,
-		// not the column, and leave explicit options attached to their leaf.
-		if options == (expression.FTSMatchOptions{}) {
-			if !slices.Contains(*defaults, buf.String()) {
-				*defaults = append(*defaults, buf.String())
+		if options == (expression.FTSMatchOptions{}) && defaults.parsers[field.ColID] != "" {
+			if !slices.Contains(defaults.fields, buf.String()) {
+				defaults.fields = append(defaults.fields, buf.String())
 			}
 		} else {
 			fields[i] = buf.String()

@@ -176,6 +176,52 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 		}
 		t.Fatal("missing full-text scan")
 	})
+	t.Run("explain word bindings on the same column", func(t *testing.T) {
+		tk := testkit.NewTestKit(t, store)
+		tk.MustExec("use test")
+		tk.MustExec(`create table ft_dual(
+			id int primary key, body text, title text,
+			fulltext index ft(body with (standard, ngram(min_gram=2,max_gram=2)), title with (standard))
+		)`)
+		testkit.SetTiFlashReplica(t, dom, "test", "ft_dual")
+		const query = "select id from ft_dual where "
+		const standard = "test.ft_dual.body WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]"
+		const ngram = "test.ft_dual.body WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false]"
+		const first = "fts_match_word('alpha', body with parser standard)"
+		const second = "fts_match_word('beta', body with parser ngram)"
+		// Only the last binding changes. A list of distinct defaults loses this distinction.
+		for _, tc := range []struct{ parser, binding string }{
+			{"STANDARD", standard},
+			{"NGRAM", ngram},
+		} {
+			sql := query + first + " or " + second + " or fts_match_word('ora', body with parser " + tc.parser + ")"
+			scans := explainFTSScans(t, tk, sql)
+			require.Len(t, scans, 1)
+			plan := scans[0].ExplainInfo()
+			require.Contains(t, plan, "((alpha IN "+standard+" OR beta IN "+ngram+") OR ora IN "+tc.binding+")")
+			require.NotContains(t, plan, "wordDefaults:")
+			const masked = " [operator=?, distance=?, last_as_prefix=?]"
+			const field = "? IN test.ft_dual.body WITH PARSER "
+			want := "((" + field + "STANDARD" + masked + " OR " + field + "NGRAM" + masked + ") OR " + field + tc.parser + masked + ")"
+			require.Contains(t, scans[0].ExplainNormalizedInfo(), want)
+
+			vars := tk.Session().GetSessionVars()
+			previous := vars.EnableRedactLog
+			vars.EnableRedactLog = "ON"
+			redacted := scans[0].ExplainInfo()
+			vars.EnableRedactLog = previous
+			require.Contains(t, redacted, want)
+		}
+		// An unused parser on the index does not make a binding ambiguous.
+		scans := explainFTSScans(t, tk, query+first+" and not fts_match_word('beta', body with parser standard)")
+		require.Len(t, scans, 1)
+		require.Contains(t, scans[0].ExplainInfo(), "(alpha IN test.ft_dual.body AND NOT(beta IN test.ft_dual.body)), wordDefaults:["+standard+"]")
+
+		// A single WORD can also bind the same column twice. Other columns stay compact.
+		scans = explainFTSScans(t, tk, query+"fts_match_word('alpha', body with parser standard, body with parser ngram, title)")
+		require.Len(t, scans, 1)
+		require.Contains(t, scans[0].ExplainInfo(), "alpha IN "+standard+", "+ngram+", test.ft_dual.title, wordDefaults:[test.ft_dual.title WITH PARSER STANDARD")
+	})
 	t.Run("duplicate fields after resolving the default parser", func(t *testing.T) {
 		for _, name := range []string{"FTS_MATCH_WORD", "FTS_MATCH_PHRASE"} {
 			tk.MustContainErrMsg("explain select id from t_multi where "+name+"('fast recovery', a, a with parser standard)",
