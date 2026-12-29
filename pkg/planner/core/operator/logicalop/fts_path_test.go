@@ -2186,7 +2186,8 @@ func TestCheckExprCoveredByColumnarFTSAndRebuild(t *testing.T) {
 
 func TestFTSExactQueryValueCanonicalization(t *testing.T) {
 	setupStarterFTSTest(t)
-	location := time.FixedZone("UTC-07", -7*60*60)
+	location, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
 	ctx := exprstatic.NewExprContext(exprstatic.WithEvalCtx(exprstatic.NewEvalContext(
 		exprstatic.WithLocation(location),
 	)))
@@ -2283,6 +2284,7 @@ func TestFTSExactQueryValueCanonicalization(t *testing.T) {
 		{name: "date with nonzero time", column: column(mysql.TypeDate, 0), constant: expression.NewStrConst("2026-08-13 12:00:00")},
 		{name: "datetime beyond column precision", column: column(mysql.TypeDatetime, 0), constant: expression.NewStrConst("2026-08-13 12:34:56.4")},
 		{name: "timestamp beyond column precision", column: column(mysql.TypeTimestamp, 0), constant: expression.NewStrConst("2026-08-13 12:34:56.4")},
+		{name: "timestamp repeats after DST ends", column: column(mysql.TypeTimestamp, 0), constant: expression.NewStrConst("2024-11-03 01:30:00")},
 		{name: "duration beyond column precision", column: column(mysql.TypeDuration, 0), constant: expression.NewStrConst("12:34:56.4")},
 		{name: "raw BIT string storage coercion", column: bitColumn, constant: expression.NewStrConst("1")},
 		{name: "enum negative ordinal", column: numericEnumColumn, constant: expression.NewInt64Const(-1)},
