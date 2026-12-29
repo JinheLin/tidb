@@ -157,8 +157,12 @@ type DataSource struct {
 	InterestingColumns []*expression.Column
 
 	// ftsResolveErr is recorded at the DataSource-local predicate-pushdown
-	// boundary and reported by the final FTS rejection rule.
+	// boundary and reported by mandatory FTS plan validation.
 	ftsResolveErr error
+
+	// ftsScore is immutable after plan building. Its column can be pruned
+	// independently of the checks that still apply to the selected path.
+	ftsScore *ftsScoreBinding
 }
 
 // Init initializes DataSource.
@@ -197,6 +201,16 @@ func (ds *DataSource) PredicatePushDown(predicates []expression.Expression) ([]e
 	// Add tidb_shard() prefix to the condtion for shard index in some scenarios
 	// TODO: remove it to the place building logical plan
 	predicates = utilfuncp.AddPrefix4ShardIndexes(ds, ds.SCtx(), predicates)
+	// An outer query may filter a derived table's score. The score is a
+	// result of the full-text scan, so these predicates must stay above it.
+	var scoreFilters []expression.Expression
+	if ds.ftsScore != nil {
+		predicates, scoreFilters = expression.FilterOutInPlace(predicates, func(pred expression.Expression) bool {
+			return expression.HasColumnWithCondition(pred, func(col *expression.Column) bool {
+				return col.UniqueID == ds.ftsScore.uniqueID
+			})
+		})
+	}
 	ds.AllConds = predicates
 	dual := Conds2TableDual(ds, ds.AllConds)
 	if dual != nil {
@@ -205,13 +219,13 @@ func (ds *DataSource) PredicatePushDown(predicates []expression.Expression) ([]e
 	// TableSample does not evaluate DataSource filters. Keep them above the sample.
 	if ds.SampleInfo != nil {
 		ds.PushedDownConds = nil
-		return predicates, ds, nil
+		return append(predicates, scoreFilters...), ds, nil
 	}
 	ds.PushedDownConds, predicates = expression.PushDownExprs(util.GetPushDownCtx(ds.SCtx()), predicates, kv.UnSpecified)
 	if ds.SCtx().GetSessionVars().StmtCtx.FTSFunctionIsUsed {
 		ds.ftsResolveErr = ds.resolveFTSWherePredicate()
 	}
-	return predicates, ds, nil
+	return append(predicates, scoreFilters...), ds, nil
 }
 
 // FTSResolveError returns an error captured while resolving the local FTS
@@ -242,8 +256,13 @@ func (ds *DataSource) exposeIntegerHandle() []*expression.Column {
 			} else {
 				info = ds.TableInfo.FindColumnByID(col.ID)
 			}
-			ds.Columns = append(ds.Columns, info)
-			ds.Schema().Append(col)
+			// A retained FTS score must remain the last scan column.
+			pos := ds.Schema().Len()
+			if ds.FTSScoreColumn() != nil {
+				pos--
+			}
+			ds.Columns = slices.Insert(ds.Columns, pos, info)
+			ds.Schema().Columns = slices.Insert(ds.Schema().Columns, pos, col)
 		}
 		if ds.ColsRequiringFullLen != nil && !expression.NewSchema(ds.ColsRequiringFullLen...).Contains(col) {
 			ds.ColsRequiringFullLen = append(ds.ColsRequiringFullLen, col)

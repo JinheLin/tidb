@@ -15,7 +15,6 @@
 package expression
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/config/deploymode"
@@ -330,32 +329,6 @@ func TestFTSMatchWordParserArgument(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, name, clause.Fields[0].IndexField)
 	}
-}
-
-func TestMatchFTSQueryPBAndMarkFiltersAcceptsMatchWordRoot(t *testing.T) {
-	newMatch := func(query string) *tipb.Expr {
-		clause, err := json.Marshal(QueryClause{
-			Version:   FTSQueryClauseVersion,
-			ScoreMode: FtsScoreModeInherit,
-			Query:     query,
-			Fields:    []QueryField{{ColID: 1, IndexField: "STANDARD_V1"}},
-		})
-		require.NoError(t, err)
-		return &tipb.Expr{
-			Tp:  tipb.ExprType_ScalarFunc,
-			Sig: tipb.ScalarFuncSig_FTSMatchWord,
-			Val: clause,
-		}
-	}
-
-	root := newMatch("foo")
-	matchCount, ok := matchFTSQueryPBAndMarkFilters(root, newMatch("foo"))
-	require.True(t, ok)
-	require.Equal(t, 1, matchCount)
-
-	matchCount, ok = matchFTSQueryPBAndMarkFilters(root, newMatch("bar"))
-	require.True(t, ok)
-	require.Zero(t, matchCount)
 }
 
 func TestIssue23309(t *testing.T) {

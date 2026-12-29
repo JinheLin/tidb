@@ -1231,6 +1231,60 @@ func BenchmarkInsertOnDuplicateUpdateCompileValuesOnly(b *testing.B) {
 	runInsertOnDuplicateUpdateCompileBenchmark(b, benchmarkOnDuplicateUpdateValuesOnlyTableInfo(), benchmarkOnDuplicateUpdateValuesOnlyInsertSQL())
 }
 
+// BenchmarkPlanBuilderNonFTS measures the cost of building ordinary SELECTs
+// from a preprocessed AST, including wildcard expansion and expression rewriting.
+func BenchmarkPlanBuilderNonFTS(b *testing.B) {
+	fields := make([]string, 100)
+	for i := range fields {
+		fields[i] = fmt.Sprintf("c2 + %d", i)
+	}
+	var branches strings.Builder
+	for i := range 32 {
+		fmt.Fprintf(&branches, " when c2 = %d then c3 + %d", i, i)
+	}
+	for _, tc := range []struct {
+		name    string
+		columns int
+		sql     string
+	}{
+		{"Simple", 3, "select c1 from t where c1 = 1"},
+		{"Star100", 100, "select * from t"},
+		{"Star1000", 1000, "select * from t"},
+		{"Expressions100", 3, "select " + strings.Join(fields, ", ") + " from t"},
+		{"Case32", 3, "select case" + branches.String() + " else c1 end from t"},
+		{"OrderBy", 3, "select c1 from t order by abs(c2 + c3), c1 desc limit 10"},
+		{"Derived", 3, "select y + 1 from (select x * 2 as y from (select c2 + c3 as x from t) a) d"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			ctx := coretestsdk.MockContext()
+			colTypes := make([]byte, tc.columns)
+			for i := range colTypes {
+				colTypes[i] = mysql.TypeLong
+			}
+			tbl := mockBenchmarkOnDuplicateUpdateTableInfo("t", colTypes)
+			is := infoschema.MockInfoSchema([]*model.TableInfo{tbl})
+			stmt, err := parser.New().ParseOneStmt(tc.sql, "", "")
+			require.NoError(b, err)
+			node := resolve.NewNodeW(stmt)
+			ret := &PreprocessorReturn{InfoSchema: is}
+			require.NoError(b, Preprocess(b.Context(), ctx, node, WithPreprocessorReturn(ret)))
+			processor := hint.NewQBHintHandler(nil)
+			ast.Walk(stmt, processor)
+			builder := NewPlanBuilder()
+			vars := ctx.GetSessionVars()
+			b.ReportAllocs()
+			for b.Loop() {
+				vars.PlanID.Store(0)
+				vars.PlanColumnID.Store(0)
+				builder, _ = builder.ResetForReuse().Init(ctx.GetPlanCtx(), ret.InfoSchema, processor)
+				if _, err := builder.Build(b.Context(), node); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestDeepClone(t *testing.T) {
 	tp := types.NewFieldType(mysql.TypeLonglong)
 	expr := &expression.Column{RetType: tp}

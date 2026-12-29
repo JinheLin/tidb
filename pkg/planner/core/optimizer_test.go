@@ -53,18 +53,9 @@ var LogicalOptimize = logicalOptimize
 
 func TestFTSOptRuleListFlagAlignment(t *testing.T) {
 	require.Len(t, optRuleFlags, len(optRuleList))
-	for _, testCase := range []struct {
-		flag uint64
-		rule base.LogicalOptRule
-	}{
-		{rule.FlagFullTextIndexResolveTopN, &FullTextIndexResolverTopN{}},
-		{rule.FlagFullTextIndexResolveProjection, &FullTextIndexResolverProjection{}},
-		{rule.FlagFullTextIndexResolveReject, &FullTextIndexResolverRejectRemaining{}},
-	} {
-		ruleIndex := slices.Index(optRuleFlags, testCase.flag)
-		require.GreaterOrEqual(t, ruleIndex, 0)
-		require.IsType(t, testCase.rule, optRuleList[ruleIndex])
-	}
+	ruleIndex := slices.Index(optRuleFlags, rule.FlagFullTextIndexResolveTopN)
+	require.GreaterOrEqual(t, ruleIndex, 0)
+	require.IsType(t, &FullTextIndexResolverTopN{}, optRuleList[ruleIndex])
 }
 
 func testDecimalConvert(t *testing.T, lDec, lLen, rDec, rLen int, lConvert, rConvert bool, cDec, cLen int) {
@@ -715,7 +706,7 @@ func TestOptRuleListFlagAlignment(t *testing.T) {
 		seenFlags[flag] = struct{}{}
 	}
 
-	numFlags := bits.Len64(rule.FlagFullTextIndexResolveReject)
+	numFlags := bits.Len64(rule.FlagFullTextIndexResolveTopN)
 	require.Equalf(t, numFlags, len(seenFlags),
 		"unique optRuleFlags count (%d) does not match Flag* count (%d); "+
 			"did you add a flag without mapping it to a rule or vice versa?",

@@ -101,17 +101,6 @@ func ftsParserNames(expr Expression, fieldCount int) ([]string, bool) {
 	return names, explicit
 }
 
-func normalizeFTSScoreMode(mode string) string {
-	switch strings.ToLower(mode) {
-	case "", FtsScoreModeInherit:
-		return FtsScoreModeInherit
-	case FtsScoreModeFilter:
-		return FtsScoreModeFilter
-	default:
-		return strings.ToLower(mode)
-	}
-}
-
 // ContainsFullTextSearchFn recursively checks whether the expression tree contains a
 // possible FullTextSearch function.
 func ContainsFullTextSearchFn(expr Expression) bool {
@@ -205,14 +194,6 @@ type QueryClause struct {
 	Query any `json:"query"`
 	// The query fields.
 	Fields []QueryField `json:"fields"`
-}
-
-func fullTextParserNameEqual(left, right string) bool {
-	if strings.EqualFold(left, right) {
-		return true
-	}
-	leftType := ast.GetFullTextParserTypeByName(left)
-	return leftType != ast.FullTextParserTypeInvalid && leftType == ast.GetFullTextParserTypeByName(right)
 }
 
 // FTSQueryExpressionToPB converts an FTS query tree to TiPB. Every nested
@@ -321,109 +302,4 @@ func DecodeFTSQueryClause(expr tipb.Expr) (QueryClause, error) {
 		return QueryClause{}, fmt.Errorf("decode full-text query clause: %w", err)
 	}
 	return clause, nil
-}
-
-// FTSQueryPBMatchesScoringExpr reports whether candidate is the sole scoring
-// expression in root. Logical-AND nodes are traversed recursively so nested
-// CNF branches can contain the scoring expression. Non-matching sibling
-// branches are marked as filters, and the result is true only for exactly one
-// match.
-func FTSQueryPBMatchesScoringExpr(root *tipb.Expr, candidate tipb.Expr) bool {
-	matchCount, ok := matchFTSQueryPBAndMarkFilters(root, &candidate)
-	return ok && matchCount == 1
-}
-
-func matchFTSQueryPBAndMarkFilters(root, candidate *tipb.Expr) (int, bool) {
-	if root == nil {
-		return 0, false
-	}
-	if ftsQueryPBEqual(root, candidate) {
-		return 1, true
-	}
-	if root.Sig != tipb.ScalarFuncSig_LogicalAnd {
-		return 0, true
-	}
-	count := 0
-	for _, child := range root.Children {
-		childCount, ok := matchFTSQueryPBAndMarkFilters(child, candidate)
-		if !ok {
-			return 0, false
-		}
-		if childCount == 0 && !setFTSQueryPBScoreMode(child, FtsScoreModeFilter) {
-			return 0, false
-		}
-		count += childCount
-	}
-	return count, true
-}
-
-func setFTSQueryPBScoreMode(expr *tipb.Expr, scoreMode string) bool {
-	if expr == nil {
-		return false
-	}
-	if expr.Sig == tipb.ScalarFuncSig_FTSMatchWord {
-		clause, err := DecodeFTSQueryClause(*expr)
-		if err != nil {
-			return false
-		}
-		clause.ScoreMode = normalizeFTSScoreMode(scoreMode)
-		encoded, err := json.Marshal(&clause)
-		if err != nil {
-			return false
-		}
-		expr.Val = encoded
-		return true
-	}
-	encoded, err := json.Marshal(struct {
-		Version   uint   `json:"version"`
-		ScoreMode string `json:"score_mode"`
-	}{
-		Version:   FTSQueryClauseVersion,
-		ScoreMode: normalizeFTSScoreMode(scoreMode),
-	})
-	if err != nil {
-		return false
-	}
-	expr.Val = encoded
-	return true
-}
-
-func ftsQueryPBEqual(left, right *tipb.Expr) bool {
-	if left == nil || right == nil || left.Sig != right.Sig {
-		return false
-	}
-	if left.Sig == tipb.ScalarFuncSig_FTSMatchWord {
-		leftClause, leftErr := DecodeFTSQueryClause(*left)
-		rightClause, rightErr := DecodeFTSQueryClause(*right)
-		return leftErr == nil && rightErr == nil && ftsQueryClauseEqual(leftClause, rightClause)
-	}
-	if len(left.Children) != len(right.Children) {
-		return false
-	}
-	for i := range left.Children {
-		if !ftsQueryPBEqual(left.Children[i], right.Children[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func ftsQueryClauseEqual(left, right QueryClause) bool {
-	if left.Version != right.Version ||
-		normalizeFTSScoreMode(left.ScoreMode) != normalizeFTSScoreMode(right.ScoreMode) ||
-		len(left.Fields) != len(right.Fields) {
-		return false
-	}
-	leftQuery, leftErr := json.Marshal(left.Query)
-	rightQuery, rightErr := json.Marshal(right.Query)
-	if leftErr != nil || rightErr != nil || !bytes.Equal(leftQuery, rightQuery) {
-		return false
-	}
-	for i := range left.Fields {
-		if left.Fields[i].ColID != right.Fields[i].ColID ||
-			!fullTextParserNameEqual(left.Fields[i].IndexField, right.Fields[i].IndexField) {
-			return false
-		}
-	}
-	return true
 }

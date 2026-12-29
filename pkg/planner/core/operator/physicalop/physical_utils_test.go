@@ -310,14 +310,16 @@ func TestFTSHandleRangeAndTopK(t *testing.T) {
 	search := expression.NewFunctionInternal(ctx.GetExprCtx(), ast.FTSMatchWord,
 		types.NewFieldType(mysql.TypeDouble), expression.NewStrConst("foo"), searchColumn, parserArg)
 	topK := uint32(10)
-	query := &tipb.FTSQueryInfo{IndexId: 3, TopK: &topK}
+	query := &tipb.FTSQueryInfo{IndexId: 3, TopK: &topK, QueryType: tipb.FTSQueryType_FTSQueryTypeNoScore}
+	score := &expression.Column{ID: model.VirtualColFTSScoreID, UniqueID: 3, RetType: logicalop.NewFTSScoreFieldType()}
 	pkInfo := &model.ColumnInfo{ID: 1, FieldType: *column.RetType.Clone()}
 	pkInfo.AddFlag(mysql.PriKeyFlag)
 	ds := logicalop.DataSource{
 		TableInfo:  &model.TableInfo{ID: 1, PKIsHandle: true, Columns: []*model.ColumnInfo{pkInfo}},
 		TableStats: &property.StatsInfo{RowCount: 100},
+		Columns:    []*model.ColumnInfo{pkInfo, searchColumn.ToInfo(), score.ToInfo()},
 	}.Init(ctx, 0)
-	ds.SetSchema(expression.NewSchema(column, searchColumn))
+	ds.SetSchema(expression.NewSchema(column, searchColumn, score))
 	ds.SetStats(&property.StatsInfo{RowCount: 8})
 	for _, tc := range []struct {
 		name                         string
@@ -362,9 +364,46 @@ func TestFTSHandleRangeAndTopK(t *testing.T) {
 			require.Equal(t, float64(10), path.CountAfterIndex)
 			require.NotSame(t, query, path.FTSQueryInfo)
 			actual := scan.UsedColumnarIndexes[0].QueryInfo.GetFtsQueryInfo()
+			require.Equal(t, tipb.FTSQueryType_FTSQueryTypeWithScore, actual.QueryType)
+			require.Equal(t, tipb.FTSQueryType_FTSQueryTypeNoScore, path.FTSQueryInfo.QueryType)
 			require.Equal(t, tc.wantTopK, actual.GetTopK())
 			require.NotSame(t, query, actual)
 			require.Equal(t, uint32(10), query.GetTopK(), "costing one path must not change another path's candidate")
 		})
 	}
+
+	t.Run("pruned score disables TopK", func(t *testing.T) {
+		scan := PhysicalTableScan{Table: ds.TableInfo, Columns: []*model.ColumnInfo{pkInfo}, StoreType: kv.TiFlash}.Init(ctx, 0)
+		scan.SetSchema(expression.NewSchema(column))
+		candidate := &tipb.FTSQueryInfo{IndexId: 3, TopK: &topK, QueryType: tipb.FTSQueryType_FTSQueryTypeWithScore}
+		idx := scan.buildFullTextIndexExtra(&util.AccessPath{FTSQueryInfo: candidate})
+		scan.UsedColumnarIndexes = []*ColumnarIndexExtra{idx}
+		actual := idx.QueryInfo.GetFtsQueryInfo()
+		require.Equal(t, tipb.FTSQueryType_FTSQueryTypeNoScore, actual.QueryType)
+		require.Equal(t, ^uint32(0), actual.GetTopK())
+		require.Equal(t, tipb.FTSQueryType_FTSQueryTypeWithScore, candidate.QueryType)
+		require.Equal(t, uint32(10), candidate.GetTopK())
+
+		actual.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
+		_, err := scan.ToPB(ctx.GetBuildPBCtx(), kv.TiFlash)
+		require.ErrorContains(t, err, "FTS query type")
+	})
+
+	t.Run("generated column dependencies precede score", func(t *testing.T) {
+		generated := &expression.Column{ID: 3, UniqueID: 4, RetType: column.RetType, VirtualExpr: column}
+		scan := PhysicalTableScan{
+			Table: ds.TableInfo, Columns: []*model.ColumnInfo{generated.ToInfo(), score.ToInfo()}, StoreType: kv.TiFlash,
+		}.Init(ctx, 0)
+		scan.SetSchema(expression.NewSchema(generated, score))
+		scan.UsedColumnarIndexes = []*ColumnarIndexExtra{scan.buildFullTextIndexExtra(&util.AccessPath{FTSQueryInfo: query})}
+		scan.Columns = ExpandVirtualColumn(scan.Columns, scan.Schema(), scan.Table.Columns)
+		require.Equal(t, []*expression.Column{generated, column, score}, scan.Schema().Columns)
+		pb, err := scan.ToPB(ctx.GetBuildPBCtx(), kv.TiFlash)
+		require.NoError(t, err)
+		require.Equal(t, model.VirtualColFTSScoreID, pb.TblScan.Columns[2].ColumnId)
+
+		scan.Columns[1], scan.Columns[2] = scan.Columns[2], scan.Columns[1]
+		_, err = scan.ToPB(ctx.GetBuildPBCtx(), kv.TiFlash)
+		require.Error(t, err)
+	})
 }

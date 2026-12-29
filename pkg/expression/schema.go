@@ -309,6 +309,10 @@ func (s *Schema) MemoryUsage() (sum int64) {
 // GetExtraHandleColumn gets the extra handle column.
 func (s *Schema) GetExtraHandleColumn() *Column {
 	columnLen := len(s.Columns)
+	// A scan can return the FTS score after both the handle and the commit timestamp.
+	if columnLen > 0 && s.Columns[columnLen-1].ID == model.VirtualColFTSScoreID {
+		columnLen--
+	}
 	if columnLen > 0 && s.Columns[columnLen-1].ID == model.ExtraHandleID {
 		return s.Columns[columnLen-1]
 	} else if columnLen > 1 && s.Columns[columnLen-2].ID == model.ExtraHandleID {

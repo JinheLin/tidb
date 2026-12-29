@@ -106,7 +106,6 @@ var optRuleList = []base.LogicalOptRule{
 	&rule.PredicateSimplification{},
 	&PushDownTopNOptimizer{},
 	&FullTextIndexResolverTopN{},
-	&FullTextIndexResolverProjection{},
 	&rule.OrderAwareJoinReorder{},
 	&rule.SyncWaitStatsLoadPoint{},
 	&JoinReOrderSolver{},
@@ -116,7 +115,6 @@ var optRuleList = []base.LogicalOptRule{
 	&PushDownSequenceSolver{},
 	&EliminateUnionAllDualItem{},
 	&EmptySelectionEliminator{},
-	&FullTextIndexResolverRejectRemaining{},
 	&ResolveExpand{},
 }
 
@@ -142,7 +140,6 @@ var optRuleFlags = []uint64{
 	rule.FlagPredicateSimplification,
 	rule.FlagPushDownTopN,
 	rule.FlagFullTextIndexResolveTopN,
-	rule.FlagFullTextIndexResolveProjection,
 	rule.FlagOrderAwareJoinReorder,
 	rule.FlagSyncWaitStatsLoadPoint,
 	rule.FlagJoinReOrder,
@@ -152,7 +149,6 @@ var optRuleFlags = []uint64{
 	rule.FlagPushDownSequence,
 	rule.FlagEliminateUnionAllDualItem,
 	rule.FlagEmptySelectionEliminator,
-	rule.FlagFullTextIndexResolveReject,
 	rule.FlagResolveExpand,
 }
 
@@ -350,6 +346,9 @@ func CascadesOptimize(ctx context.Context, sctx base.PlanContext, flag uint64, l
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	if err := validateFTSPlan(logic); err != nil {
+		return nil, nil, 0, err
+	}
 	if err := recordMaskingPolicyReads(ctx, sctx, logic); err != nil {
 		return nil, nil, 0, err
 	}
@@ -386,6 +385,9 @@ func VolcanoOptimize(ctx context.Context, sctx base.PlanContext, flag uint64, lo
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	if err := validateFTSPlan(logic); err != nil {
+		return nil, nil, 0, err
+	}
 	if err := recordMaskingPolicyReads(ctx, sctx, logic); err != nil {
 		return nil, nil, 0, err
 	}
@@ -411,8 +413,6 @@ func adjustOptimizationFlags(flag uint64, logic base.LogicalPlan) uint64 {
 	}
 	if logic.SCtx().GetSessionVars().StmtCtx.FTSFunctionIsUsed {
 		flag |= rule.FlagFullTextIndexResolveTopN
-		flag |= rule.FlagFullTextIndexResolveProjection
-		flag |= rule.FlagFullTextIndexResolveReject
 	}
 	// InternalSQLScanUserTable is for internal SQL that scans user tables, for example TTL scan and MV MLOG scans.
 	if !logic.SCtx().GetSessionVars().InRestrictedSQL || logic.SCtx().GetSessionVars().InternalSQLScanUserTable {

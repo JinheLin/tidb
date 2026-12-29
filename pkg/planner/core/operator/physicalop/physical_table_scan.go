@@ -82,12 +82,25 @@ func buildInvertedIndexExtra(indexInfo *model.IndexInfo) *ColumnarIndexExtra {
 	}
 }
 
-func buildFullTextIndexExtra(ctx expression.EvalContext, path *util.AccessPath, handleConds []expression.Expression) *ColumnarIndexExtra {
+func (p *PhysicalTableScan) ftsQueryType() tipb.FTSQueryType {
+	if len(p.Columns) > 0 && p.Columns[len(p.Columns)-1].ID == model.VirtualColFTSScoreID {
+		return tipb.FTSQueryType_FTSQueryTypeWithScore
+	}
+	return tipb.FTSQueryType_FTSQueryTypeNoScore
+}
+
+func (p *PhysicalTableScan) buildFullTextIndexExtra(path *util.AccessPath) *ColumnarIndexExtra {
+	// Column pruning can remove a bound score. Only the physical scan knows
+	// whether storage must return it, and each candidate owns its own request.
+	queryInfo := tidbutil.ProtoV1Clone(path.FTSQueryInfo)
+	queryInfo.QueryType = p.ftsQueryType()
+
 	// Logical TopN resolution records only a candidate bound. A handle range
 	// can consume the last TableFilter during stats derivation, but is not
 	// necessarily evaluated inside the inverted engine before its TopK.
-	canPushTopK := len(path.TableFilters) == 0
-	for _, cond := range handleConds {
+	canPushTopK := queryInfo.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore && len(path.TableFilters) == 0
+	ctx := p.SCtx().GetExprCtx().GetEvalCtx()
+	for _, cond := range p.AccessCondition {
 		if !slices.ContainsFunc(path.AccessConds, func(access expression.Expression) bool {
 			return access.Equal(ctx, cond)
 		}) {
@@ -95,7 +108,6 @@ func buildFullTextIndexExtra(ctx expression.EvalContext, path *util.AccessPath, 
 			break
 		}
 	}
-	queryInfo := tidbutil.ProtoV1Clone(path.FTSQueryInfo)
 	if !canPushTopK {
 		unlimited := ^uint32(0)
 		queryInfo.TopK = &unlimited
@@ -222,7 +234,7 @@ func GetPhysicalScan4LogicalTableScan(s *logicalop.LogicalTableScan, schema *exp
 	ts.SetStats(stats)
 	ts.SetSchema(schema.Clone())
 	if ds.FTSQueryInfo() != nil {
-		ts.UsedColumnarIndexes = append(ts.UsedColumnarIndexes, buildFullTextIndexExtra(ds.SCtx().GetExprCtx().GetEvalCtx(), ds.PossibleAccessPaths[0], s.AccessConds))
+		ts.UsedColumnarIndexes = append(ts.UsedColumnarIndexes, ts.buildFullTextIndexExtra(ds.PossibleAccessPaths[0]))
 	}
 	return ts
 }
@@ -280,7 +292,7 @@ func GetOriginalPhysicalTableScan(ds *logicalop.DataSource, prop *property.Physi
 		ts.KeepOrder = true
 	}
 	if path.FTSQueryInfo != nil {
-		ts.UsedColumnarIndexes = append(ts.UsedColumnarIndexes, buildFullTextIndexExtra(ds.SCtx().GetExprCtx().GetEvalCtx(), path, ts.AccessCondition))
+		ts.UsedColumnarIndexes = append(ts.UsedColumnarIndexes, ts.buildFullTextIndexExtra(path))
 	}
 	return ts, rowCount, nil
 }
@@ -923,8 +935,32 @@ func (p *PhysicalTableScan) ResolveIndicesItself() (err error) {
 	return
 }
 
+// Later physical rewrites can add output columns. Check the final layout
+// before serializing either a regular or a partition table scan.
+func (p *PhysicalTableScan) validateFTSScore() error {
+	for _, idx := range p.UsedColumnarIndexes {
+		if idx == nil || idx.QueryInfo.GetIndexType() != tipb.ColumnarIndexType_TypeFulltext {
+			continue
+		}
+		if _, err := logicalop.ValidateFTSScoreColumns(p.Schema(), p.Columns); err != nil {
+			return err
+		}
+		if idx.QueryInfo.GetFtsQueryInfo().GetQueryType() != p.ftsQueryType() {
+			return errors.New("FTS query type does not match the scan output")
+		}
+		return nil
+	}
+	if p.ftsQueryType() == tipb.FTSQueryType_FTSQueryTypeWithScore {
+		return errors.New("FTS score column requires a full-text scan")
+	}
+	return nil
+}
+
 // ToPB implements PhysicalPlan ToPB interface.
 func (p *PhysicalTableScan) ToPB(ctx *base.BuildPBContext, storeType kv.StoreType) (*tipb.Executor, error) {
+	if err := p.validateFTSScore(); err != nil {
+		return nil, err
+	}
 	if storeType == kv.TiFlash && p.Table.GetPartitionInfo() != nil && p.IsMPPOrBatchCop && p.SCtx().GetSessionVars().StmtCtx.UseDynamicPartitionPrune() {
 		return p.partitionTableScanToPBForFlash(ctx)
 	}

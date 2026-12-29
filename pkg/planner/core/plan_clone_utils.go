@@ -15,6 +15,8 @@
 package core
 
 import (
+	"slices"
+
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/expression/aggregation"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
@@ -127,6 +129,7 @@ func cloneDataSource(ds *logicalop.DataSource) *logicalop.DataSource {
 	clone.BaseLogicalPlan = logicalop.NewBaseLogicalPlan(
 		ds.SCtx(), ds.TP(), &clone, ds.QueryBlockOffset())
 	clone.SetSchema(ds.Schema().Clone())
+	clone.Columns = slices.Clone(ds.Columns)
 	// Independent slices that PPD replaces.
 	clone.AllConds = append([]expression.Expression(nil), ds.AllConds...)
 	clone.PushedDownConds = append([]expression.Expression(nil), ds.PushedDownConds...)

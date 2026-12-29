@@ -88,7 +88,138 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 	tk.MustExec("insert into t1 values (1, 'this is title', 'this is body')")
 	dom := domain.GetDomain(tk.Session())
 	testkit.SetTiFlashReplica(t, dom, "test", "t1")
+	t.Run("score never inherits a unique key from a namesake", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		tk.MustExec("create table t_score(_fts_score int not null unique, title text, fulltext key(title))")
+		testkit.SetTiFlashReplica(t, dom, "test", "t_score")
+		// Column pruning removes the real unique column before key inference.
+		// Rows with different _fts_score values can still have identical scores.
+		const input = " from (select fts_match_word('foo', title) as s from t_score where fts_match_word('foo', title)) q"
+		for _, tc := range []struct {
+			sql      string
+			distinct bool
+		}{
+			{"select s, count(*)" + input + " group by s", false},
+			{"select count(distinct s)" + input, true},
+		} {
+			ctx := context.Background()
+			stmts, err := tk.Session().Parse(ctx, tc.sql)
+			require.NoError(t, err)
+			node := resolve.NewNodeW(stmts[0])
+			require.NoError(t, core.Preprocess(ctx, tk.Session(), node,
+				core.WithPreprocessorReturn(&core.PreprocessorReturn{InfoSchema: dom.InfoSchema()})))
+			plan, err := core.BuildLogicalPlanForTest(ctx, tk.Session(), node, dom.InfoSchema())
+			require.NoError(t, err)
+			const flags = rule.FlagPruneColumns | rule.FlagBuildKeyInfo | rule.FlagEliminateAgg
+			optimized, err := core.LogicalOptimizeTest(ctx, flags, plan.(base.LogicalPlan))
+			require.NoError(t, err)
+			agg, ok := optimized.Children()[0].(*logicalop.LogicalAggregation)
+			require.True(t, ok, tc.sql)
+			require.Equal(t, tc.distinct, agg.AggFuncs[0].HasDistinct, tc.sql)
+			require.Empty(t, agg.Children()[0].Schema().PKOrUK, tc.sql)
+		}
+		tk.MustQuery("explain select _fts_score, fts_match_word('foo', title) from t_score where fts_match_word('foo', title)")
+	})
+	t.Run("score rejects aggregates lifted from a subquery", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		tk.MustExec("set @saved_mode = @@sql_mode, sql_mode = ''")
+		defer tk.MustExec("set sql_mode = @saved_mode")
+		const match = "fts_match_word('foo', t1.title)"
+		tk.MustContainErrMsg("explain select "+match+", (select count(t1.id)) from t1 where "+match, "outside a simple SELECT")
+		tk.MustContainErrMsg("explain select (select count(t1.id)) from t1 where "+match+" order by "+match+" desc limit 5", "outside a simple SELECT")
+	})
+	t.Run("score discovery precedes folding and sort removal", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		const match = "fts_match_word('foo', title)"
+		tk.MustContainErrMsg("explain select "+match+" from t1", "requires a matching")
+		tk.MustContainErrMsg("explain select if(false, "+match+", 0) from t1 where "+match, "in SELECT must not be wrapped")
+		tk.MustContainErrMsg("explain select * from (select id from t1 where "+match+" order by "+match+" + 1) q", "in ORDER BY must not be wrapped")
+	})
+	t.Run("score binding precedes index selection", func(t *testing.T) {
+		const match = "fts_match_word('starter', title)"
+		ctx := context.Background()
+		stmts, err := tk.Session().Parse(ctx, "select "+match+" as s1, "+match+" as s2 from t1 where "+match)
+		require.NoError(t, err)
+		node := resolve.NewNodeW(stmts[0])
+		require.NoError(t, core.Preprocess(ctx, tk.Session(), node,
+			core.WithPreprocessorReturn(&core.PreprocessorReturn{InfoSchema: dom.InfoSchema()})))
+		plan, err := core.BuildLogicalPlanForTest(ctx, tk.Session(), node, dom.InfoSchema())
+		require.NoError(t, err)
+		proj := plan.(*logicalop.LogicalProjection)
+		sel := proj.Children()[0].(*logicalop.LogicalSelection)
+		ds := sel.Children()[0].(*logicalop.DataSource)
+		require.Nil(t, ds.FTSQueryInfo())
+		score := ds.FTSScoreColumn()
+		require.NotNil(t, score)
+		require.Equal(t, model.VirtualColFTSScoreID, score.ID)
+		require.True(t, score.IsHidden)
+		require.Len(t, ds.OutputNames(), ds.Schema().Len())
+		require.True(t, ds.OutputNames()[ds.Schema().Len()-1].NotExplicitUsable)
+		require.Len(t, proj.Exprs, 2)
+		require.NotEqual(t, proj.Schema().Columns[0].UniqueID, proj.Schema().Columns[1].UniqueID)
+		for i, expr := range proj.Exprs {
+			require.Equal(t, score, expr)
+			output := proj.Schema().Columns[i]
+			require.NotEqual(t, score.UniqueID, output.UniqueID)
+			require.NotEqual(t, score.ID, output.ID)
+			require.False(t, output.IsHidden)
+			require.Equal(t, score.RetType, output.RetType)
+		}
+		width := ds.Schema().Len()
+		_, _, err = (&core.PPDSolver{}).Optimize(ctx, proj)
+		require.NoError(t, err)
+		require.NotNil(t, ds.FTSQueryInfo())
+		require.Equal(t, score.UniqueID, ds.FTSScoreColumn().UniqueID)
+		require.Equal(t, width, ds.Schema().Len())
+		require.NoError(t, ds.ValidateFTSScoreBinding())
+	})
+	t.Run("score binding survives empty input", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		const match = "fts_match_word('starter', title)"
+		tk.MustQuery("select " + match + " as score from t1 where " + match + " and false").Check(testkit.Rows())
+		tk.MustQuery("select " + match + " from t1 where " + match + " limit 0").Check(testkit.Rows())
+		tk.MustContainErrMsg("explain select fts_match_word('other', title) from t1 where "+match+" and false", "in SELECT must match the one in WHERE")
+	})
+	t.Run("score binding stays local to a single match", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		const match = "fts_match_word('starter', title)"
+		const query = "explain select " + match + " as s from t1 where " + match
+		for _, extra := range []string{" and " + match, " and fts_match_word('other', title)", " or fts_match_word('other', title)"} {
+			tk.MustContainErrMsg(query+extra, "in SELECT must match the one in WHERE")
+		}
+		for _, predicate := range []string{"not " + match, match + " or false", match + " > 0"} {
+			tk.MustContainErrMsg("explain select "+match+" from t1 where "+predicate, "direct top-level conjunct")
+		}
+		tk.MustContainErrMsg("explain select distinct "+match+" from t1 where "+match, "outside a simple SELECT")
+		tk.MustContainErrMsg("explain select fts_match_word('starter', a.title) from t1 a join t1 b on a.id=b.id where fts_match_word('starter', a.title)", "direct top-level conjunct")
+		tk.MustQuery("explain select (" + match + ") as s from t1 where (" + match + ") order by s")
+		tk.MustQuery(query + " order by 1 desc limit 3")
+		tk.MustContainErrMsg(query+" order by s + 1 limit 3", "in ORDER BY must not be wrapped")
+		tk.MustContainErrMsg(query+" order by id, s desc limit 3", "first item in ORDER BY")
+		tk.MustContainErrMsg(query+" order by id, 1 limit 3", "first item in ORDER BY")
+		tk.MustContainErrMsg("explain select * from (select "+match+" as s from t1 where "+match+" order by s+1) q", "in ORDER BY must not be wrapped")
+		tk.MustContainErrMsg("explain select id from t1 where "+match+" order by "+match+", 2 limit 3", "Unknown column")
+		tk.MustQuery("explain select body as title from t1 where " + match + " order by " + match + " desc limit 3")
+		tk.MustContainErrMsg(query+" order by "+match, "without a LIMIT")
+		tk.MustContainErrMsg("explain select _FTS_SCORE, "+match+" from t1 where "+match, "Unknown column")
+	})
+	t.Run("score binding does not depend on optional optimizer rules", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		tk.MustExec("insert into mysql.opt_rule_blacklist values ('fts_resolve_index_topn'), ('fts_resolve_reject_remaining')")
+		tk.MustExec("admin reload opt_rule_blacklist")
+		defer func() {
+			tk.MustExec("delete from mysql.opt_rule_blacklist where name in ('fts_resolve_index_topn', 'fts_resolve_reject_remaining')")
+			tk.MustExec("admin reload opt_rule_blacklist")
+		}()
+		const match = "fts_match_word('starter', title)"
+		rows := tk.MustQuery("explain format='brief' select id from t1 where " + match + " order by " + match + " desc limit 3")
+		plan := strings.Join(testdata.ConvertRowsToStrings(rows.Rows()), "\n")
+		require.Contains(t, plan, "->_FTS_SCORE")
+		require.NotContains(t, plan, "ftsIndex:top3")
+		tk.MustContainErrMsg("explain select id from t1 where "+match+" and fts_match_word('other', title)", "must be used alone")
+	})
 	t.Run("score request matches the pruned scan schema", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
 		const match = "fts_match_word('starter', title)"
 		for _, tc := range []struct {
 			sql  string
@@ -97,6 +228,11 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 			{"select count(*) from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeNoScore},
 			{"select * from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeNoScore},
 			{"select " + match + " from t1 where " + match, tipb.FTSQueryType_FTSQueryTypeWithScore},
+			{"select " + match + " from t1 where " + match + " limit 3", tipb.FTSQueryType_FTSQueryTypeWithScore},
+			{"select " + match + " as s, " + match + " as s2 from t1 where " + match + " order by s desc limit 3", tipb.FTSQueryType_FTSQueryTypeWithScore},
+			{"select id from (select id, " + match + " as s from t1 where " + match + ") q", tipb.FTSQueryType_FTSQueryTypeNoScore},
+			{"select max(s) from (select " + match + " as s from t1 where " + match + ") q", tipb.FTSQueryType_FTSQueryTypeWithScore},
+			{"select id from (select id, " + match + " as s from t1 where " + match + ") q where s > 0", tipb.FTSQueryType_FTSQueryTypeWithScore},
 			{"select id from t1 where " + match + " order by " + match + " desc limit 1", tipb.FTSQueryType_FTSQueryTypeWithScore},
 		} {
 			tk.MustQuery("explain " + tc.sql)
@@ -115,6 +251,9 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 			require.NotNil(t, query)
 			require.Equal(t, tc.want, query.QueryType, tc.sql)
 			require.NotEmpty(t, scan.Columns)
+			for _, col := range scan.Columns[:len(scan.Columns)-1] {
+				require.NotEqual(t, model.VirtualColFTSScoreID, col.ID, tc.sql)
+			}
 			hasScore := scan.Columns[len(scan.Columns)-1].ID == model.VirtualColFTSScoreID
 			require.Equal(t, tc.want == tipb.FTSQueryType_FTSQueryTypeWithScore, hasScore, tc.sql)
 		}
@@ -129,6 +268,16 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 		)
 	)`)
 	testkit.SetTiFlashReplica(t, dom, "test", "t_multi")
+	t.Run("use the parser of the selected index even if score is pruned", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		const implicit = "fts_match_word('foo', a)"
+		const explicit = "fts_match_word('foo', a with parser standard)"
+		const other = "fts_match_word('foo', a with parser ngram)"
+		tk.MustQuery("explain select " + explicit + " from t_multi where " + implicit)
+		tk.MustQuery("explain select " + implicit + " from t_multi where " + explicit)
+		tk.MustContainErrMsg("explain select id from (select id, "+other+" as s from t_multi where "+implicit+") q", "in SELECT must match the one in WHERE")
+		tk.MustContainErrMsg("explain select id from t_multi where "+implicit+" order by "+other+" desc limit 5", "in ORDER BY must match the one in WHERE")
+	})
 	// An explicit COLLATE can override the column's bytewise equality.
 	for _, predicate := range []string{
 		"d = 'ABC' collate utf8mb4_general_ci",

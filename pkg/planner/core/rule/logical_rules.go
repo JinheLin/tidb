@@ -50,8 +50,6 @@ const (
 	FlagEmptySelectionEliminator
 	FlagResolveExpand
 	FlagFullTextIndexResolveTopN
-	FlagFullTextIndexResolveProjection
-	FlagFullTextIndexResolveReject
 )
 
 func setPredicatePushDownFlag(u uint64) uint64 {

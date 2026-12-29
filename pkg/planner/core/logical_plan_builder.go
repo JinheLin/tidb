@@ -1509,6 +1509,10 @@ func (b *PlanBuilder) coalesceCommonColumns(p *logicalop.LogicalJoin, leftPlan, 
 }
 
 func (b *PlanBuilder) buildSelection(ctx context.Context, p base.LogicalPlan, where ast.ExprNode, aggMapper map[*ast.AggregateFuncExpr]int) (base.LogicalPlan, error) {
+	return b.buildSelectionWithFTSScore(ctx, p, where, aggMapper, nil)
+}
+
+func (b *PlanBuilder) buildSelectionWithFTSScore(ctx context.Context, p base.LogicalPlan, where ast.ExprNode, aggMapper map[*ast.AggregateFuncExpr]int, score *ftsScoreScope) (base.LogicalPlan, error) {
 	b.optFlag |= rule.FlagPredicatePushDown
 	b.optFlag |= rule.FlagDeriveTopNFromWindow
 	b.optFlag |= rule.FlagPredicateSimplification
@@ -1519,12 +1523,16 @@ func (b *PlanBuilder) buildSelection(ctx context.Context, p base.LogicalPlan, wh
 	conditions := splitWhere(where)
 	expressions := make([]expression.Expression, 0, len(conditions))
 	selection := logicalop.LogicalSelection{}.Init(b.ctx, b.getSelectOffset())
+	var scoreAnchor expression.Expression
 	for _, cond := range conditions {
 		expr, np, err := b.rewrite(ctx, cond, p, aggMapper, false)
 		if err != nil {
 			return nil, err
 		}
 		p = np
+		if score != nil && isFTSMatchWord(cond) {
+			scoreAnchor = expr
+		}
 		if expr == nil {
 			continue
 		}
@@ -1536,6 +1544,12 @@ func (b *PlanBuilder) buildSelection(ctx context.Context, p base.LogicalPlan, wh
 		expr = b.replaceGroupingFunc(expr)
 
 		expressions = append(expressions, expr)
+	}
+	// Bind before folding can replace the input with an empty TableDual.
+	if score != nil {
+		if err := score.bind(ctx, b, p, scoreAnchor); err != nil {
+			return nil, err
+		}
 	}
 	cnfExpres := make([]expression.Expression, 0)
 	useCache := b.ctx.GetSessionVars().StmtCtx.UseCache()
@@ -1943,7 +1957,7 @@ func (b *PlanBuilder) implicitProjectGroupingSetCols(projSchema *expression.Sche
 const projNameIndexThreshold = 32
 
 func (b *PlanBuilder) buildProjection(ctx context.Context, p base.LogicalPlan, fields []*ast.SelectField, mapper map[*ast.AggregateFuncExpr]int,
-	windowMapper map[*ast.WindowFuncExpr]int, considerWindow bool, expandGenerateColumn bool) (base.LogicalPlan, []expression.Expression, int, error) {
+	windowMapper map[*ast.WindowFuncExpr]int, considerWindow bool, expandGenerateColumn bool, score *ftsScoreScope) (base.LogicalPlan, []expression.Expression, int, error) {
 	err := b.preprocessUserVarTypes(ctx, p, fields, mapper)
 	if err != nil {
 		return nil, nil, 0, err
@@ -1965,6 +1979,19 @@ func (b *PlanBuilder) buildProjection(ctx context.Context, p base.LogicalPlan, f
 	for i, field := range fields {
 		if !field.Auxiliary {
 			oldLen++
+		}
+
+		if score != nil && slices.Contains(score.fields, i) {
+			// Reuse the expression's name, but never expose the hidden scan
+			// column or share output IDs between two different aliases.
+			_, name, err := b.buildProjectionField(ctx, p, field, nil)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+			proj.Exprs = append(proj.Exprs, score.column)
+			schema.Append(&expression.Column{UniqueID: b.ctx.GetSessionVars().AllocPlanColumnID(), RetType: score.column.RetType.Clone()})
+			newNames = append(newNames, name)
+			continue
 		}
 
 		isWindowFuncField := ast.HasWindowFlag(field.Expr)
@@ -2017,6 +2044,14 @@ func (b *PlanBuilder) buildProjection(ctx context.Context, p base.LogicalPlan, f
 		}
 		schema.Append(col)
 		newNames = append(newNames, name)
+	}
+	if score != nil && len(score.fields) == 0 {
+		// ORDER BY only. Keep the column hidden from name and ordinal
+		// resolution and let the usual oldLen projection remove it.
+		score.orderSlot = schema.Len()
+		proj.Exprs = append(proj.Exprs, score.column)
+		schema.Append(score.column)
+		newNames = append(newNames, types.EmptyName)
 	}
 	// implicitly project expand grouping set cols, if not used later, it will being pruned out in logical column pruner.
 	schema, newNames, proj.Exprs = b.implicitProjectGroupingSetCols(schema, newNames, proj.Exprs)
@@ -2600,11 +2635,11 @@ func (*itemTransformer) Leave(inNode ast.Node) (ast.Node, bool) {
 }
 
 func (b *PlanBuilder) buildSort(ctx context.Context, p base.LogicalPlan, byItems []*ast.ByItem, aggMapper map[*ast.AggregateFuncExpr]int, windowMapper map[*ast.WindowFuncExpr]int) (*logicalop.LogicalSort, error) {
-	return b.buildSortWithCheck(ctx, p, byItems, aggMapper, windowMapper, nil, 0, false)
+	return b.buildSortWithCheck(ctx, p, byItems, aggMapper, windowMapper, nil, 0, false, nil)
 }
 
 func (b *PlanBuilder) buildSortWithCheck(ctx context.Context, p base.LogicalPlan, byItems []*ast.ByItem, aggMapper map[*ast.AggregateFuncExpr]int, windowMapper map[*ast.WindowFuncExpr]int,
-	projExprs []expression.Expression, oldLen int, hasDistinct bool) (*logicalop.LogicalSort, error) {
+	projExprs []expression.Expression, oldLen int, hasDistinct bool, score *ftsScoreScope) (*logicalop.LogicalSort, error) {
 	if _, isUnion := p.(*logicalop.LogicalUnionAll); isUnion {
 		b.curClause = globalOrderByClause
 	} else {
@@ -2614,11 +2649,21 @@ func (b *PlanBuilder) buildSortWithCheck(ctx context.Context, p base.LogicalPlan
 	exprs := make([]*util.ByItems, 0, len(byItems))
 	transformer := &itemTransformer{}
 	for i, item := range byItems {
+		if score != nil && item == score.orderBy {
+			exprs = append(exprs, &util.ByItems{Expr: p.Schema().Columns[score.orderSlot], Desc: item.Desc})
+			continue
+		}
 		newExpr, _ := item.Expr.Accept(transformer)
 		item.Expr = newExpr.(ast.ExprNode)
 		it, np, err := b.rewriteWithPreprocess(ctx, item.Expr, p, aggMapper, windowMapper, true, nil)
 		if err != nil {
 			return nil, err
+		}
+		if score != nil && i != 0 {
+			// An ordinal, including a parameter marker, is known only after rewrite.
+			if col, ok := it.(*expression.Column); ok && slices.Contains(score.fields, p.Schema().ColumnIndex(col)) {
+				return nil, nonFirstFTSOrderByError()
+			}
 		}
 		// for case: select a+1, b, sum(b) from t group by a+1, b with rollup order by a+1.
 		// currently, we fail to resolve (a+1) in order-by to projection item (a+1), and adding
@@ -3134,7 +3179,9 @@ func (b *PlanBuilder) resolveHavingAndOrderBy(ctx context.Context, sel *ast.Sele
 		extractor.curClause = orderByClause
 		for _, item := range sel.OrderBy.Items {
 			extractor.inExpr = false
-			if ast.HasWindowFlag(item.Expr) {
+			// Score requests resolve against the original FROM input, not
+			// against visible projection slots or ORDER BY aliases.
+			if ast.HasWindowFlag(item.Expr) || isFTSMatchWord(withoutParentheses(item.Expr)) {
 				continue
 			}
 			n, ok := item.Expr.Accept(extractor)
@@ -3334,11 +3381,20 @@ type correlatedAggregateResolver struct {
 
 	// noDecorrelate indicates whether decorrelation should be disabled for this resolver
 	noDecorrelate bool
+
+	// Reuse this query block's expression walk to avoid a second pass over
+	// SELECT and ORDER BY in the common case without score requests.
+	hasFTSMatchWord bool
 }
 
 // Enter implements InPlaceVisitor interface.
 func (r *correlatedAggregateResolver) Enter(n ast.Node) bool {
-	if v, ok := n.(*ast.SelectStmt); ok {
+	switch v := n.(type) {
+	case *ast.FuncCallExpr:
+		if isFTSMatchWord(v) {
+			r.hasFTSMatchWord = true
+		}
+	case *ast.SelectStmt:
 		if r.outerPlan != nil {
 			outerSchema := r.outerPlan.Schema()
 			r.b.outerSchemas = append(r.b.outerSchemas, outerSchema)
@@ -3401,7 +3457,7 @@ func (r *correlatedAggregateResolver) resolveSelect(sel *ast.SelectStmt) (err er
 	}
 
 	// find and collect correlated aggregates recursively in sub-queries
-	_, err = r.b.resolveCorrelatedAggregates(r.ctx, sel, p)
+	_, _, err = r.b.resolveCorrelatedAggregates(r.ctx, sel, p)
 	if err != nil {
 		return err
 	}
@@ -3505,8 +3561,9 @@ func (r *correlatedAggregateResolver) Leave(n ast.Node) bool {
 }
 
 // resolveCorrelatedAggregates finds and collects all correlated aggregates which should be evaluated
-// in the outer query from all the sub-queries inside SELECT fields.
-func (b *PlanBuilder) resolveCorrelatedAggregates(ctx context.Context, sel *ast.SelectStmt, p base.LogicalPlan) (map[*ast.AggregateFuncExpr]int, error) {
+// in the outer query from all the sub-queries inside SELECT fields. It also
+// reports whether this block's expressions contain a possible score request.
+func (b *PlanBuilder) resolveCorrelatedAggregates(ctx context.Context, sel *ast.SelectStmt, p base.LogicalPlan) (map[*ast.AggregateFuncExpr]int, bool, error) {
 	resolver := &correlatedAggregateResolver{
 		ctx:           ctx,
 		b:             b,
@@ -3515,16 +3572,17 @@ func (b *PlanBuilder) resolveCorrelatedAggregates(ctx context.Context, sel *ast.
 	}
 	correlatedAggList := make([]*ast.AggregateFuncExpr, 0)
 	for _, field := range sel.Fields.Fields {
-		ok := ast.Walk(field.Expr, resolver)
-		if !ok {
-			return nil, resolver.err
+		// A bare column (including every field expanded from *) cannot
+		// contain a subquery or a score request.
+		if _, bareColumn := field.Expr.(*ast.ColumnNameExpr); !bareColumn && !ast.Walk(field.Expr, resolver) {
+			return nil, false, resolver.err
 		}
 		correlatedAggList = append(correlatedAggList, resolver.correlatedAggFuncs...)
 	}
 	if sel.Having != nil {
 		ok := ast.Walk(sel.Having.Expr, resolver)
 		if !ok {
-			return nil, resolver.err
+			return nil, false, resolver.err
 		}
 		correlatedAggList = append(correlatedAggList, resolver.correlatedAggFuncs...)
 	}
@@ -3532,7 +3590,7 @@ func (b *PlanBuilder) resolveCorrelatedAggregates(ctx context.Context, sel *ast.
 		for _, item := range sel.OrderBy.Items {
 			ok := ast.Walk(item.Expr, resolver)
 			if !ok {
-				return nil, resolver.err
+				return nil, false, resolver.err
 			}
 			correlatedAggList = append(correlatedAggList, resolver.correlatedAggFuncs...)
 		}
@@ -3562,7 +3620,7 @@ func (b *PlanBuilder) resolveCorrelatedAggregates(ctx context.Context, sel *ast.
 			AsName:    ast.NewCIStr(fmt.Sprintf("sel_subq_agg_%d", len(sel.Fields.Fields))),
 		})
 	}
-	return correlatedAggMap, nil
+	return correlatedAggMap, resolver.hasFTSMatchWord, nil
 }
 
 // gbyResolver resolves group by items from select fields.
@@ -4565,7 +4623,6 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 		aggFuncs                      []*ast.AggregateFuncExpr
 		havingMap, orderMap, totalMap map[*ast.AggregateFuncExpr]int
 		windowAggMap                  map[*ast.AggregateFuncExpr]int
-		correlatedAggMap              map[*ast.AggregateFuncExpr]int
 		gbyCols                       []expression.Expression
 		projExprs                     []expression.Expression
 		rollup                        bool
@@ -4683,9 +4740,19 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 	// for instance, count(a) inside the sub-query of "select (select count(a)) from t" should be evaluated within
 	// the context of the outer query. So we have to extract such aggregates from sub-queries and put them into
 	// SELECT field list.
-	correlatedAggMap, err = b.resolveCorrelatedAggregates(ctx, sel, p)
+	correlatedAggMap, hasFTSMatchWord, err := b.resolveCorrelatedAggregates(ctx, sel, p)
 	if err != nil {
 		return nil, err
+	}
+
+	// A subquery may have added an aggregate to this block's field list.
+	// Check the final shape before binding a score to the WHERE input.
+	var score *ftsScoreScope
+	if hasFTSMatchWord {
+		score, err = b.collectFTSScore(sel)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// b.allNames will be used in evalDefaultExpr(). Default function is special because it needs to find the
@@ -4705,7 +4772,7 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 	defer func() { b.allNames = b.allNames[:len(b.allNames)-1] }()
 
 	if sel.Where != nil {
-		p, err = b.buildSelection(ctx, p, sel.Where, nil)
+		p, err = b.buildSelectionWithFTSScore(ctx, p, sel.Where, nil, score)
 		if err != nil {
 			return nil, err
 		}
@@ -4801,7 +4868,7 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 	var oldLen int
 	// According to https://dev.mysql.com/doc/refman/8.0/en/window-functions-usage.html,
 	// we can only process window functions after having clause, so `considerWindow` is false now.
-	p, projExprs, oldLen, err = b.buildProjection(ctx, p, sel.Fields.Fields, totalMap, nil, false, sel.OrderBy != nil)
+	p, projExprs, oldLen, err = b.buildProjection(ctx, p, sel.Fields.Fields, totalMap, nil, false, sel.OrderBy != nil, score)
 	if err != nil {
 		return nil, err
 	}
@@ -4839,7 +4906,7 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 		// In such case plan `p` is not changed, so we don't have to build another projection.
 		if hasWindowFuncField {
 			// Now we build the window function fields.
-			p, projExprs, oldLen, err = b.buildProjection(ctx, p, sel.Fields.Fields, windowAggMap, windowMapper, true, false)
+			p, projExprs, oldLen, err = b.buildProjection(ctx, p, sel.Fields.Fields, windowAggMap, windowMapper, true, false, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -4863,11 +4930,8 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 		// 2. The query has LIMIT clause
 		// 3. The control flag requires keeping ORDER BY explicitly
 		if len(b.qbOffset) == 1 || sel.Limit != nil || !b.ctx.GetSessionVars().RemoveOrderbyInSubquery {
-			if b.ctx.GetSessionVars().SQLMode.HasOnlyFullGroupBy() {
-				p, err = b.buildSortWithCheck(ctx, p, sel.OrderBy.Items, orderMap, windowMapper, projExprs, oldLen, sel.Distinct)
-			} else {
-				p, err = b.buildSort(ctx, p, sel.OrderBy.Items, orderMap, windowMapper)
-			}
+			checkDistinct := sel.Distinct && b.ctx.GetSessionVars().SQLMode.HasOnlyFullGroupBy()
+			p, err = b.buildSortWithCheck(ctx, p, sel.OrderBy.Items, orderMap, windowMapper, projExprs, oldLen, checkDistinct, score)
 			if err != nil {
 				return nil, err
 			}

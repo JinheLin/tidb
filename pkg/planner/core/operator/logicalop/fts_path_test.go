@@ -113,16 +113,16 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 			PossibleAccessPaths: []*util.AccessPath{ftsPath},
 			Columns:             []*model.ColumnInfo{columnInfo},
 		}.Init(ctx, 0)
-		ds.SetSchema(expression.NewSchema(column))
+		ds.SetSchemaAndNames(expression.NewSchema(column), types.NameSlice{{ColName: columnInfo.Name}})
 		return ds, ftsPath, columnInfo
 	}
-	newFTSExpr := func(ds *DataSource, query string) expression.Expression {
+	newFTSExpr := func(ds *DataSource, query string, parser ...string) expression.Expression {
 		return expression.NewFunctionInternal(
 			ds.SCtx().GetExprCtx(),
 			ast.FTSMatchWord,
 			types.NewFieldType(mysql.TypeDouble),
 			&expression.Constant{Value: types.NewStringDatum(query), RetType: types.NewFieldType(mysql.TypeVarchar)},
-			ds.Schema().Columns[0], mustFTSParserArg(t),
+			ds.Schema().Columns[0], mustFTSParserArg(t, parser...),
 		)
 	}
 	newIndex := func(columnInfo *model.ColumnInfo, id int64, name string, parser ast.FullTextAnalyzerType) *model.IndexInfo {
@@ -339,8 +339,10 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 	t.Run("repeat binding and cloned coverage preserve residuals", func(t *testing.T) {
 		ds, _, _, _ := newMultiColumnFTSDataSource("", "NGRAM")
 		conditions := append([]expression.Expression(nil), ds.AllConds...)
+		score, err := ds.BindFTSScoreColumn(conditions[0], []FTSScoreUse{{Expr: conditions[0].Clone()}})
+		require.NoError(t, err)
 		require.NoError(t, resolveFTS(ds))
-		score := ds.Schema().Columns[len(ds.Schema().Columns)-1]
+		require.NoError(t, ds.ValidateFTSScoreBinding())
 		query := ds.FTSQueryInfo()
 		clonedPath := ds.PossibleAccessPaths[0].Clone()
 		clonedQuery := clonedPath.FTSQueryInfo
@@ -417,7 +419,115 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 		warnings := ds.SCtx().GetSessionVars().StmtCtx.GetWarnings()
 		require.Len(t, warnings, 1)
 		require.ErrorContains(t, warnings[0].Err, "ORDER_INDEX is inapplicable")
-		require.Equal(t, planColumnID+1, ds.SCtx().GetSessionVars().PlanColumnID.Load())
+		require.Equal(t, planColumnID, ds.SCtx().GetSessionVars().PlanColumnID.Load())
+		require.Nil(t, ds.FTSScoreColumn())
+		require.Len(t, ds.Columns, 1)
+		require.Len(t, ds.Schema().Columns, 1)
+	})
+
+	t.Run("binds one hidden score before index selection and validates current path", func(t *testing.T) {
+		ds, path, _ := newDataSource()
+		anchor := ds.AllConds[0]
+		uses := []FTSScoreUse{
+			{Expr: newFTSExpr(ds, "hello", "standard")},
+			{Expr: newFTSExpr(ds, "hello", "STANDARD_V1"), InOrderBy: true},
+		}
+		score, err := ds.BindFTSScoreColumn(anchor, uses)
+		require.NoError(t, err)
+		require.Nil(t, ds.FTSQueryInfo())
+		require.ErrorContains(t, ds.ValidateFTSScoreBinding(), "matching current TiFlash full-text index path")
+		require.Len(t, ds.ftsScore.checks, 1)
+		require.Same(t, score, ds.FTSScoreColumn())
+		require.True(t, score.IsHidden)
+		require.Nil(t, score.VirtualExpr)
+		require.Equal(t, model.VirtualColFTSScoreID, score.ID)
+		require.Equal(t, mysql.TypeFloat, score.RetType.GetType())
+		require.True(t, mysql.HasNotNullFlag(score.RetType.GetFlag()))
+		require.Len(t, ds.TableInfo.Columns, 1)
+		require.Len(t, ds.OutputNames(), 2)
+		require.True(t, ds.OutputNames()[1].Hidden)
+		require.True(t, ds.OutputNames()[1].NotExplicitUsable)
+		require.Empty(t, ds.OutputNames()[1].ColName.O)
+		again, err := ds.BindFTSScoreColumn(anchor, uses)
+		require.NoError(t, err)
+		require.Same(t, score, again)
+		require.Len(t, ds.Columns, 2)
+		ds.SetSchema(ds.Schema().Clone())
+		require.NotSame(t, score, ds.FTSScoreColumn())
+		require.Equal(t, score.UniqueID, ds.FTSScoreColumn().UniqueID)
+
+		require.NoError(t, resolveFTS(ds))
+		require.NoError(t, ds.ValidateFTSScoreBinding())
+		query := path.Clone().FTSQueryInfo
+		path.Index.FullTextInfo = &ast.FullTextIndexInfo{ParserType: ast.FullTextParserTypeNgramV1}
+		require.ErrorContains(t, ds.ValidateFTSScoreBinding(), "in SELECT must match the one in WHERE")
+		require.Equal(t, query, ds.FTSQueryInfo())
+	})
+
+	t.Run("rejects mismatched score uses without allocating a column", func(t *testing.T) {
+		ds, _, _ := newDataSource()
+		anchor := ds.AllConds[0]
+		other := anchor.Clone().(*expression.ScalarFunction)
+		other.GetArgs()[1].(*expression.Column).UniqueID++
+		standard := newFTSExpr(ds, "hello", "STANDARD")
+		ngram := newFTSExpr(ds, "hello", "NGRAM")
+		planColumnID := ds.SCtx().GetSessionVars().PlanColumnID.Load()
+		for _, tc := range []struct {
+			where expression.Expression
+			uses  []FTSScoreUse
+			msg   string
+		}{
+			{anchor, []FTSScoreUse{{Expr: newFTSExpr(ds, "world")}}, "in SELECT must match"},
+			{anchor, []FTSScoreUse{{Expr: other}}, "in SELECT must match"},
+			{standard, []FTSScoreUse{{Expr: ngram, InOrderBy: true}}, "in ORDER BY must match"},
+			{anchor, []FTSScoreUse{{Expr: standard}, {Expr: ngram, InOrderBy: true}}, "in ORDER BY must match"},
+			{anchor, []FTSScoreUse{{Expr: newFTSExpr(ds, "hello", "EXACT")}}, "EXACT parser"},
+		} {
+			_, err := ds.BindFTSScoreColumn(tc.where, tc.uses)
+			require.ErrorContains(t, err, tc.msg)
+			require.Nil(t, ds.ftsScore)
+			require.Len(t, ds.Columns, 1)
+			require.Equal(t, planColumnID, ds.SCtx().GetSessionVars().PlanColumnID.Load())
+		}
+	})
+
+	t.Run("only the winning index supplies defaults even after pruning", func(t *testing.T) {
+		ds, first, col := newDataSource()
+		second := newIndex(col, 22, "ft_title_b", ast.FullTextParserTypeNgramV1)
+		ds.TableInfo.Indices = append(ds.TableInfo.Indices, second)
+		ds.PossibleAccessPaths = append(ds.PossibleAccessPaths, newPath(second))
+		scoreUse := FTSScoreUse{Expr: newFTSExpr(ds, "hello", "NGRAM"), InOrderBy: true}
+		_, err := ds.BindFTSScoreColumn(ds.AllConds[0], []FTSScoreUse{scoreUse})
+		require.NoError(t, err)
+		_, err = ds.PruneColumns(nil)
+		require.NoError(t, err)
+		require.Nil(t, ds.FTSScoreColumn())
+		require.ErrorContains(t, resolveFTS(ds), "in ORDER BY must match the one in WHERE")
+		require.Len(t, ds.PossibleAccessPaths, 2)
+		require.Nil(t, first.FTSQueryInfo)
+		require.True(t, first.ForceKeepOrder)
+		require.Nil(t, ds.PossibleAccessPaths[1].FTSQueryInfo)
+		// Choosing the same index explicitly by restricting the existing
+		// access paths makes the pending check pass without restoring score.
+		ds.PossibleAccessPaths = ds.PossibleAccessPaths[1:]
+		require.NoError(t, resolveFTS(ds))
+		require.NoError(t, ds.ValidateFTSScoreBinding())
+		require.Nil(t, ds.FTSScoreColumn())
+		require.Len(t, ds.Columns, 1)
+	})
+
+	t.Run("explicit WHERE parser must match the default used for score", func(t *testing.T) {
+		ds, path, col := newDataSource()
+		path.Index.FullTextInfo = &ast.FullTextIndexInfo{IndexFields: []ast.FullTextIndexFieldInfo{
+			{ColumnID: col.ID, IndexFieldOption: ast.FullTextIndexFieldOption{AnalyzerType: ast.FullTextParserTypeStandardV1}},
+			{ColumnID: col.ID, IndexFieldOption: ast.FullTextIndexFieldOption{AnalyzerType: ast.FullTextParserTypeNgramV1}},
+		}}
+		anchor := newFTSExpr(ds, "hello", "NGRAM")
+		_, err := ds.BindFTSScoreColumn(anchor, []FTSScoreUse{{Expr: ds.AllConds[0]}})
+		require.NoError(t, err)
+		ds.AllConds, ds.PushedDownConds = []expression.Expression{anchor}, []expression.Expression{anchor}
+		require.ErrorContains(t, resolveFTS(ds), "in SELECT must match the one in WHERE")
+		require.Nil(t, path.FTSQueryInfo)
 	})
 
 	t.Run("rejects a scored pure-negative query tree", func(t *testing.T) {
@@ -738,25 +848,9 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 		require.Equal(t, titleInfo.ID, clauses["foo"].Fields[0].ColID)
 		require.Equal(t, bodyInfo.ID, clauses["document-id"].Fields[0].ColID)
 
-		anchorPB, ok := ds.BindFTSScoringExpression(anchor, indexInfo)
-		require.True(t, ok)
-		require.True(t, expression.FTSQueryPBMatchesScoringExpr(&ds.FTSQueryInfo().MatchExpr[0], anchorPB))
-		var filterMetadata struct {
-			Version   uint   `json:"version"`
-			ScoreMode string `json:"score_mode"`
-		}
-		require.NoError(t, json.Unmarshal(ds.FTSQueryInfo().MatchExpr[0].Children[1].Val, &filterMetadata))
-		require.Equal(t, expression.FTSQueryClauseVersion, filterMetadata.Version)
-		require.Equal(t, expression.FtsScoreModeFilter, filterMetadata.ScoreMode)
-
-		mismatchedAnchor := expression.NewFunctionInternal(
-			ds.SCtx().GetExprCtx(), ast.LogicOr, types.NewFieldType(mysql.TypeTiny),
-			newMatch("different", titleColumn, ""),
-			newMatch("bar", bodyColumn, "NGRAM"),
-		)
-		mismatchPB, ok := ds.BindFTSScoringExpression(mismatchedAnchor, indexInfo)
-		require.True(t, ok)
-		require.False(t, expression.FTSQueryPBMatchesScoringExpr(&ds.FTSQueryInfo().MatchExpr[0], mismatchPB))
+		// A boolean tree may be used as a filter but is not the single
+		// required WORD for the legacy score interface.
+		require.Nil(t, ds.FTSScoreColumn())
 	})
 
 	t.Run("marks the leaves of absorbed predicates as filters", func(t *testing.T) {
@@ -836,6 +930,8 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 		require.Equal(t, 2, selected.coveredCondIndexes.Len())
 		require.Equal(t, 1, selected.additionalCoveredConditionCount())
 
+		_, err = ds.BindFTSScoreColumn(anchor, []FTSScoreUse{{Expr: anchor.Clone()}})
+		require.NoError(t, err)
 		require.NoError(t, resolveFTS(ds))
 		requireExpressionSliceIdentity(t, []expression.Expression{residual}, ds.PossibleAccessPaths[0].TableFilters)
 
@@ -852,11 +948,9 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 		require.Equal(t, bodyInfo.ID, prefilter.Fields[0].ColID)
 		require.Equal(t, string(ast.FullTextParserTypeNgramV1), prefilter.Fields[0].IndexField)
 
-		anchorPB, ok := ds.BindFTSScoringExpression(anchor, ds.TableInfo.Indices[0])
-		require.True(t, ok)
-		require.True(t, expression.FTSQueryPBMatchesScoringExpr(&root, anchorPB))
-		prefilter, err = expression.DecodeFTSQueryClause(*root.Children[1])
-		require.NoError(t, err)
+		before := ds.PossibleAccessPaths[0].Clone().FTSQueryInfo
+		require.NoError(t, ds.ValidateFTSScoreBinding())
+		require.Equal(t, before, ds.FTSQueryInfo())
 		require.Equal(t, expression.FtsScoreModeFilter, prefilter.ScoreMode)
 	})
 
@@ -879,6 +973,8 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 		ds.AllConds = []expression.Expression{anchor, residual}
 		ds.PushedDownConds = []expression.Expression{anchor, residual}
 
+		_, err := ds.BindFTSScoreColumn(anchor, []FTSScoreUse{{Expr: anchor.Clone()}})
+		require.NoError(t, err)
 		require.NoError(t, resolveFTS(ds))
 		requireExpressionSliceIdentity(t, []expression.Expression{residual}, ds.PossibleAccessPaths[0].TableFilters)
 		root := ds.FTSQueryInfo().MatchExpr[0]
@@ -894,9 +990,9 @@ func TestResolveFTSWherePredicateIsDataSourceLocal(t *testing.T) {
 			require.Equal(t, expression.FtsScoreModeFilter, clause.ScoreMode)
 		}
 
-		anchorPB, ok := ds.BindFTSScoringExpression(anchor, ds.TableInfo.Indices[0])
-		require.True(t, ok)
-		require.True(t, expression.FTSQueryPBMatchesScoringExpr(&root, anchorPB))
+		before := ds.PossibleAccessPaths[0].Clone().FTSQueryInfo
+		require.NoError(t, ds.ValidateFTSScoreBinding())
+		require.Equal(t, before, ds.FTSQueryInfo())
 		anchorClause, err := expression.DecodeFTSQueryClause(*root.Children[0])
 		require.NoError(t, err)
 		require.Equal(t, expression.FtsScoreModeInherit, anchorClause.ScoreMode)

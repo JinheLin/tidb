@@ -19,6 +19,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/util/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -139,6 +140,17 @@ func TestSchemaColumnsByIndices(t *testing.T) {
 	for i, ret := range retCols {
 		require.Equal(t, fmt.Sprintf("%p", ret), fmt.Sprintf("%p", schema.Columns[i]))
 	}
+}
+
+func TestGetExtraHandleColumnWithFTSScore(t *testing.T) {
+	handle := &Column{ID: model.ExtraHandleID}
+	commitTS := &Column{ID: model.ExtraCommitTSID}
+	score := &Column{ID: model.VirtualColFTSScoreID}
+	require.Same(t, handle, NewSchema(handle, commitTS, score).GetExtraHandleColumn())
+	require.Same(t, handle, NewSchema(handle, score).GetExtraHandleColumn())
+	require.Same(t, handle, NewSchema(handle, commitTS).GetExtraHandleColumn())
+	require.Nil(t, NewSchema(commitTS, score).GetExtraHandleColumn())
+	require.Nil(t, NewSchema(score).GetExtraHandleColumn())
 }
 
 func TestSchemaMergeSchema(t *testing.T) {
