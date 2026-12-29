@@ -88,6 +88,110 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 	tk.MustExec("insert into t1 values (1, 'this is title', 'this is body')")
 	dom := domain.GetDomain(tk.Session())
 	testkit.SetTiFlashReplica(t, dom, "test", "t1")
+	t.Run("score projection over an empty result", func(t *testing.T) {
+		tk := testkit.NewTestKit(t, store)
+		tk.MustExec("use test")
+		const match = "fts_match_word('hello', title)"
+		const query = "select id, " + match + " as score from t1 where "
+		for _, predicate := range []string{
+			match + " and false",
+			"1 = 0 and " + match,
+			match + " and null",
+			"not (not " + match + " or id=1) and false",
+			"not (not " + match + " or id=1) and id=1",
+			match + " and " + match + " and false",
+			"(" + match + " or " + match + ") and false",
+			match + " and id = 1 and id = 2",
+			"(" + match + " or " + match + ") and id = 1 and id = 2",
+		} {
+			rs, err := tk.Exec(query + predicate)
+			require.NoError(t, err, predicate)
+			fields := rs.Fields()
+			tk.ResultSetToResult(rs, predicate).Check(testkit.Rows())
+			require.Len(t, fields, 2)
+			require.Equal(t, "id", fields[0].ColumnAsName.O)
+			require.Equal(t, "score", fields[1].ColumnAsName.O)
+			require.Equal(t, logicalop.NewFTSScoreFieldType().GetType(), fields[1].Column.GetType())
+
+			// Projection elimination can move the score into the outer query block.
+			tk.MustQuery("select score from (" + query + predicate + ") x").Check(testkit.Rows())
+		}
+		tk.MustQuery("with x as (" + query + match + " and false) select score from x").Check(testkit.Rows())
+		// A correlated field introduces an Apply regardless of its position in SELECT.
+		for _, fields := range []string{match + ", (select t1.id)", "(select t1.id), " + match} {
+			tk.MustQuery("select " + fields + " from t1 where " + match + " and false").Check(testkit.Rows())
+		}
+		tk.MustContainErrMsg("select "+match+" from (select title from t1 where "+match+" and false) x",
+			"matching 'FTS_MATCH_WORD()' in WHERE")
+		tk.MustContainErrMsg("select "+match+" from (select title, "+match+" as s from t1 where "+match+" and false) x",
+			"matching 'FTS_MATCH_WORD()' in WHERE")
+		tk.MustQuery("select @v:=id, " + match + " from t1 where " + match + " and false").Check(testkit.Rows())
+
+		tk.MustExec(`prepare fts_empty from "explain format='brief' select score from (` + query + match + ` and ?) x"`)
+		for _, tc := range []struct{ value, plan string }{
+			{"1", "ftsIndex:"}, {"0", "TableDual"}, {"null", "TableDual"}, {"1", "ftsIndex:"},
+		} {
+			tk.MustExec("set @enabled = " + tc.value)
+			plan := tk.MustQuery("execute fts_empty using @enabled")
+			require.Contains(t, strings.Join(testdata.ConvertRowsToStrings(plan.Rows()), "\n"), tc.plan, tc.value)
+		}
+		tk.MustExec("deallocate prepare fts_empty")
+
+		for _, predicate := range []string{
+			"false",
+			"fts_match_word('other', title) and false",
+			"false and fts_match_word('hello', body)",
+			match + " and fts_match_word('other', body) and false",
+			"(" + match + " or id = 1) and false",
+			"fts_match_word('other', title) and id = 1 and id = 2",
+			"(" + match + " or fts_match_word('other', title)) and false",
+		} {
+			tk.MustContainErrMsg(query+predicate, "matching 'FTS_MATCH_WORD()' in WHERE")
+		}
+	})
+	t.Run("score projection with a scalar subquery", func(t *testing.T) {
+		const match = "fts_match_word('hello', title)"
+		const correlated = "(select max(x.id) from t1 x where x.body=t1.body)"
+		for _, fields := range []string{match + ", (select t1.id)", "(select t1.id), " + match,
+			match + ", " + correlated, correlated + ", " + match,
+			"(select t1.id), " + match + ", " + correlated + ", " + match} {
+			rows := tk.MustQuery("explain format='brief' select " + fields + " from t1 where " + match)
+			require.Contains(t, strings.Join(testdata.ConvertRowsToStrings(rows.Rows()), "\n"), "_FTS_SCORE", fields)
+		}
+		const ordered = "explain select id, " + match + " as s, (select t1.id) from t1 where " + match + " order by "
+		tk.MustQuery(ordered + "s desc limit 2")
+		tk.MustQuery(ordered + match + " desc limit 2")
+		tk.MustGetErrCode(ordered+"fts_match_word('other', title) desc limit 2", 1221)
+		// A constant scalar subquery must not prevent normal SQL deduplication.
+		tk.MustQuery("explain select s from (select title, " + match + " as s, (select 1) as k from t1 where " + match + ") x where " + match)
+		tk.MustContainErrMsg("explain select fts_match_word('other', title), (select t1.id) from t1 where "+match, "FTS_MATCH_WORD()")
+	})
+	t.Run("score projection retains the scan width", func(t *testing.T) {
+		const match = "fts_match_word('hello', title)"
+		const query = "select id, " + match + " as s from t1 where " + match
+		want := logicalop.NewFTSScoreFieldType().GetType()
+		for _, sql := range []string{
+			query + " order by s desc limit 2",
+			"select s from (" + query + ") d order by id",
+			"with d as (" + query + ") select x.s from d x join d y on x.id=y.id",
+		} {
+			tk.MustQuery("explain " + sql)
+			plan := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain).TargetPlan
+			require.Equal(t, want, plan.Schema().Columns[plan.Schema().Len()-1].RetType.GetType(), sql)
+			for _, op := range core.FlattenPhysicalPlan(plan, false).Main {
+				if top, ok := op.Origin.(*physicalop.PhysicalTopN); ok {
+					require.Equal(t, want, top.ByItems[0].Expr.GetType(tk.Session().GetExprCtx().GetEvalCtx()).GetType(), sql)
+				}
+			}
+		}
+		// An unbound MATCH must still be validated under IS [NOT] NULL.
+		for _, sql := range []string{
+			"select id from t1 where fts_match_word('hello', title with parser ngram) is not null",
+			"select " + match + " is null from t1",
+		} {
+			tk.MustGetErrCode(sql, 1221)
+		}
+	})
 	t.Run("score request matches the pruned scan schema", func(t *testing.T) {
 		const match = "fts_match_word('starter', title)"
 		for _, tc := range []struct {
@@ -129,6 +233,14 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 		)
 	)`)
 	testkit.SetTiFlashReplica(t, dom, "test", "t_multi")
+	t.Run("score projection on empty input resolves the parser", func(t *testing.T) {
+		const a = "fts_match_word('apple', a)"
+		const standard = "fts_match_word('apple', a with parser standard)"
+		tk.MustQuery("select " + a + " from t_multi where " + standard + " and false").Check(testkit.Rows())
+		tk.MustQuery("select " + standard + " from t_multi where " + a + " and false").Check(testkit.Rows())
+		tk.MustContainErrMsg("select fts_match_word('apple', a with parser ngram) from t_multi where "+a+" and false",
+			"matching 'FTS_MATCH_WORD()' in WHERE")
+	})
 	// An explicit COLLATE can override the column's bytewise equality.
 	for _, predicate := range []string{
 		"d = 'ABC' collate utf8mb4_general_ci",

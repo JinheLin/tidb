@@ -42,6 +42,10 @@ type LogicalSelection struct {
 	// but after we converted to CNF(Conjunctive normal form), it can be
 	// split into a list of AND conditions.
 	Conditions []expression.Expression `hash64-equals:"true"`
+
+	// Remember the local score columns across projection elimination.
+	// An outer SELECT must not borrow the match from an empty subquery.
+	ftsScoreIDs []int64
 }
 
 // Init initializes LogicalSelection.
