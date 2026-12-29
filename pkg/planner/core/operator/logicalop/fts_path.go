@@ -37,6 +37,7 @@ import (
 	"github.com/pingcap/tidb/pkg/util/intset"
 	"github.com/pingcap/tidb/pkg/util/ranger"
 	"github.com/pingcap/tidb/pkg/util/stringutil"
+	"github.com/pingcap/tidb/pkg/util/timeutil"
 	"github.com/pingcap/tipb/go-tipb"
 )
 
@@ -985,10 +986,13 @@ func ftsExactQueryStorageValue(
 		return queryValue, true
 	case mysql.TypeDate, mysql.TypeNewDate, mysql.TypeDatetime, mysql.TypeTimestamp:
 		queryValue := value.GetMysqlTime()
-		if targetTp == mysql.TypeTimestamp && location != time.UTC {
-			if err := queryValue.ConvertTimeZone(location, time.UTC); err != nil {
+		if targetTp == mysql.TypeTimestamp && location != time.UTC && !queryValue.IsZero() {
+			// A repeated local time maps to two UTC keys. A single EXACT lookup would miss rows.
+			local, err := queryValue.GoTime(location)
+			if err != nil || !timeutil.IsUniqueLocalTime(local) {
 				return nil, false
 			}
+			queryValue.SetCoreTime(types.FromGoTime(local.UTC()))
 		}
 		packed, err := queryValue.ToPackedUint()
 		return packed, err == nil
