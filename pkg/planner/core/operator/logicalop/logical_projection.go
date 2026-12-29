@@ -91,13 +91,89 @@ func (p *LogicalProjection) HashCode() []byte {
 
 // PredicatePushDown implements base.LogicalPlan.<1st> interface.
 func (p *LogicalProjection) PredicatePushDown(predicates []expression.Expression) (ret []expression.Expression, retPlan base.LogicalPlan, err error) {
-	if slices.ContainsFunc(p.Exprs, expression.HasAssignSetVarFunc) {
-		_, child, err := p.BaseLogicalPlan.PredicatePushDown(nil)
-		return predicates, child, err
+	var matches []expression.Expression
+	where, ok := p.Children()[0].(*LogicalSelection)
+	if ok && len(where.ftsScoreIDs) > 0 {
+		matches = expression.Filter(nil, where.Conditions, expression.ContainsFullTextSearchFn)
 	}
-	canBePushed, canNotBePushed := breakDownPredicates(p, predicates)
+	var canBePushed []expression.Expression
+	canNotBePushed := predicates
+	if !slices.ContainsFunc(p.Exprs, expression.HasAssignSetVarFunc) {
+		canBePushed, canNotBePushed = breakDownPredicates(p, predicates)
+	}
 	remained, child, err := p.BaseLogicalPlan.PredicatePushDown(canBePushed)
+	if dual, ok := p.Children()[0].(*LogicalTableDual); err == nil && ok && dual.RowCount == 0 && len(matches) > 0 {
+		p.bindEmptyFTSScores(where, matches)
+	}
 	return append(remained, canNotBePushed...), child, err
+}
+
+// PrepareFTSScores keeps a projected MATCH below any Apply added by scalar
+// SELECT items. The regular score resolver then sees the chosen index directly.
+func (p *LogicalProjection) PrepareFTSScores(input base.LogicalPlan, order *util.ByItems) {
+	where, ok := input.(*LogicalSelection)
+	if !ok || where.QueryBlockOffset() != p.QueryBlockOffset() || !slices.ContainsFunc(where.Conditions, expression.ContainsFullTextSearchFn) {
+		return
+	}
+	if _, ok := where.Children()[0].(*DataSource); !ok {
+		return
+	}
+	var apply *LogicalApply
+	for child := p.Children()[0]; child != input; child = apply.Children()[0] {
+		apply, ok = child.(*LogicalApply)
+		if !ok {
+			return
+		}
+	}
+	for i, expr := range p.Exprs {
+		if expression.InterpretFullTextSearchExpr(expr) == nil {
+			continue
+		}
+		col := p.Schema().Columns[i]
+		where.ftsScoreIDs = append(where.ftsScoreIDs, col.UniqueID)
+		if apply != nil {
+			scores := apply.getProj(0)
+			scores.Exprs = append(scores.Exprs, expr)
+			scores.Schema().Append(col)
+			p.Exprs[i] = col
+			// ORDER BY MATCH(...) LIMIT must see the same column as ORDER BY its alias.
+			if order != nil && expr.Equal(p.SCtx().GetExprCtx().GetEvalCtx(), order.Expr) {
+				order.Expr = col
+			}
+		}
+	}
+}
+
+// bindEmptyFTSScores runs only when pushdown removed the scan. Discard
+// ordinary conjuncts exposed by NOT before simplifying the remaining terms.
+func (p *LogicalProjection) bindEmptyFTSScores(where *LogicalSelection, matches []expression.Expression) {
+	ds, ok := where.Children()[0].(*DataSource)
+	if !ok {
+		return
+	}
+	ctx := p.SCtx().GetExprCtx()
+	var terms []expression.Expression
+	for _, cond := range matches {
+		items := expression.SplitCNFItems(expression.PushDownNot(ctx, cond))
+		terms = expression.Filter(terms, items, expression.ContainsFullTextSearchFn)
+	}
+	terms = ruleutil.ApplyPredicateSimplification(p.SCtx(), terms, true, nil)
+	if len(terms) != 1 {
+		return
+	}
+	match := unwrapFTSPredicate(terms[0])
+	if expression.InterpretFullTextSearchExpr(match) == nil {
+		return
+	}
+	for i, expr := range p.Exprs {
+		if !slices.Contains(where.ftsScoreIDs, p.Schema().Columns[i].UniqueID) || !ds.matchesEmptyFTSScore(match, expr) {
+			continue
+		}
+		// No row can read this value. Keep the same type as a real score.
+		tp := NewFTSScoreFieldType()
+		p.Exprs[i] = &expression.Constant{RetType: tp}
+		p.Schema().Columns[i].RetType = tp
+	}
 }
 
 // PruneColumns implements base.LogicalPlan.<2nd> interface.

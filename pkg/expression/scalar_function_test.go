@@ -208,6 +208,8 @@ func TestFTSMatchWordParserArgument(t *testing.T) {
 	})
 
 	standard := newMatchWord(column, "STANDARD")
+	require.Equal(t, mysql.TypeFloat, standard.RetType.GetType())
+	require.False(t, mysql.HasNotNullFlag(standard.RetType.GetFlag()))
 	ngram := newMatchWord(column, "NGRAM")
 	require.False(t, standard.Equal(ctx, ngram))
 	require.False(t, standard.Equals(ngram))

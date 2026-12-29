@@ -644,6 +644,24 @@ func (ds *DataSource) BuildHandleRanges() (*ranger.DetachRangeResult, error) {
 	return res, err
 }
 
+// No path is chosen for an empty input. An implicit parser must agree
+// with the projection on every index that can supply the WHERE term.
+func (ds *DataSource) matchesEmptyFTSScore(match, projected expression.Expression) bool {
+	found := false
+	for _, path := range ds.PossibleAccessPaths {
+		where, ok := ds.BindFTSScoringExpression(match, path.Index)
+		if !ok {
+			continue
+		}
+		candidate, ok := ds.BindFTSScoringExpression(projected, path.Index)
+		if !ok || !expression.FTSQueryPBMatchesScoringExpr(&where, candidate) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 // BindFTSScoringExpression binds an ORDER BY or projection expression to the
 // same index fields and native query format as the selected access predicate.
 func (ds *DataSource) BindFTSScoringExpression(expr expression.Expression, index *model.IndexInfo) (tipb.Expr, bool) {

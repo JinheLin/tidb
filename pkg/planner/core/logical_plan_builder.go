@@ -1556,6 +1556,12 @@ func (b *PlanBuilder) buildSelection(ctx context.Context, p base.LogicalPlan, wh
 				if ret {
 					continue
 				}
+				// Keep the match until predicate pushdown can validate a projected
+				// score against its WHERE, even when no rows survive.
+				if b.ctx.GetSessionVars().StmtCtx.FTSFunctionIsUsed && containsFullTextSearchFn(expressions) {
+					cnfExpres = append(cnfExpres, item)
+					continue
+				}
 				// If there is condition which is always false, return dual plan directly.
 				dual := logicalop.LogicalTableDual{}.Init(b.ctx, b.getSelectOffset())
 				if join, ok := p.(*logicalop.LogicalJoin); ok && join.FullSchema != nil {
@@ -4808,6 +4814,7 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 		}
 	}
 
+	projectionInput := p
 	var oldLen int
 	// According to https://dev.mysql.com/doc/refman/8.0/en/window-functions-usage.html,
 	// we can only process window functions after having clause, so `considerWindow` is false now.
@@ -4815,6 +4822,7 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 	if err != nil {
 		return nil, err
 	}
+	selectProj, _ := p.(*logicalop.LogicalProjection)
 
 	if sel.Having != nil {
 		b.curClause = havingClause
@@ -4882,6 +4890,14 @@ func (b *PlanBuilder) buildSelect(ctx context.Context, sel *ast.SelectStmt) (p b
 				return nil, err
 			}
 		}
+	}
+
+	if selectProj != nil && b.ctx.GetSessionVars().StmtCtx.FTSFunctionIsUsed {
+		var order *util.ByItems
+		if sort, ok := p.(*logicalop.LogicalSort); ok && sel.Limit != nil && sort.Children()[0] == selectProj && len(sort.ByItems) > 0 {
+			order = sort.ByItems[0]
+		}
+		selectProj.PrepareFTSScores(projectionInput, order)
 	}
 
 	if sel.Limit != nil {
