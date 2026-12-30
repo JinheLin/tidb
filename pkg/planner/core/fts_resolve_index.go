@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/expression/aggregation"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
 	"github.com/pingcap/tidb/pkg/types"
@@ -232,30 +234,25 @@ func (*FullTextIndexResolverProjection) onEnterDataSource(v *FullTextIndexPlanVi
 		return false, nil
 	}
 
-	var hasSelection, hasLimit bool
-	var planProjection *logicalop.LogicalProjection
-	// A residual filter and an optional row bound may sit between the
-	// projection and its scan. A plain LIMIT needs no score sort key.
-	for i := len(v.parents) - 1; i >= 0 && planProjection == nil; i-- {
-		switch p := v.parents[i].(type) {
-		case *logicalop.LogicalSelection:
-			if hasLimit || hasSelection {
-				return false, nil
-			}
-			hasSelection = true
-		case *logicalop.LogicalTopN, *logicalop.LogicalLimit:
-			if hasLimit {
-				return false, nil
-			}
-			hasLimit = true
-		case *logicalop.LogicalProjection:
-			planProjection = p
-		default:
-			return false, nil
-		}
+	i := 0
+	if _, ok := v.getParent(i).(*logicalop.LogicalSelection); ok {
+		i++
 	}
-	if planProjection == nil {
-		return false, nil
+	agg, grouped := v.getParent(i).(*logicalop.LogicalAggregation)
+	if grouped {
+		bound, err := bindFTSGroupBy(ds, agg)
+		if err != nil || !bound {
+			return false, err
+		}
+		i++
+	}
+	switch v.getParent(i).(type) {
+	case *logicalop.LogicalTopN, *logicalop.LogicalLimit:
+		i++
+	}
+	planProjection, ok := v.getParent(i).(*logicalop.LogicalProjection)
+	if !ok || planProjection.QueryBlockOffset() != ds.QueryBlockOffset() {
+		return grouped, nil
 	}
 
 	queryInfo := ds.FTSQueryInfo()
@@ -271,15 +268,50 @@ func (*FullTextIndexResolverProjection) onEnterDataSource(v *FullTextIndexPlanVi
 		matchedProjections = append(matchedProjections, i)
 	}
 	if len(matchedProjections) == 0 {
-		return false, nil
+		return grouped, nil
 	}
 
 	scoreColumn := ds.FTSScoreColumn()
+	if grouped {
+		// buildAggregation added first_row for the ordinary input columns
+		// before the index supplied its score. Expose the grouped key the same way.
+		firstRow, err := aggregation.NewAggFuncDesc(agg.SCtx().GetExprCtx(), ast.AggFuncFirstRow, []expression.Expression{scoreColumn}, false)
+		if err != nil {
+			return false, err
+		}
+		scoreColumn = scoreColumn.Clone().(*expression.Column)
+		scoreColumn.RetType = firstRow.RetTp
+		agg.AggFuncs = append(agg.AggFuncs, firstRow)
+		agg.Schema().Append(scoreColumn)
+		agg.SetOutputNames(append(agg.OutputNames(), types.EmptyName))
+	}
 	for _, idx := range matchedProjections {
 		planProjection.Exprs[idx] = scoreColumn
 	}
 	queryInfo.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
 	return true, nil
+}
+
+// GROUP BY can expand a SELECT alias into a second copy of the match.
+// The key needs the score even when an outer query prunes the projection.
+func bindFTSGroupBy(ds *logicalop.DataSource, agg *logicalop.LogicalAggregation) (bool, error) {
+	if agg.QueryBlockOffset() != ds.QueryBlockOffset() {
+		return false, nil
+	}
+	bound := false
+	for i, expr := range agg.GroupByItems {
+		info := expression.InterpretFullTextSearchExpr(expr)
+		if info == nil {
+			continue
+		}
+		if !ftsScoreExprMatchesDataSource(ds, expr) {
+			return false, plannererrors.ErrWrongUsage.FastGen("'%s()' in GROUP BY must match the one in WHERE", strings.ToUpper(info.FuncName))
+		}
+		agg.GroupByItems[i] = ds.FTSScoreColumn()
+		ds.FTSQueryInfo().QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
+		bound = true
+	}
+	return bound, nil
 }
 
 // FullTextIndexResolverRejectRemaining rejects unsupported full-text

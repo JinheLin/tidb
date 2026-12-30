@@ -28,4 +28,10 @@ from (select id, fts_score() as s from fts_boolean_score
       where fts_match_word('alpha', title) and not fts_match_word('bravo', body)) n
 join (select id, fts_match_word('alpha', title) as single_score from fts_boolean_score
       where fts_match_word('alpha', title)) a using (id) order by id;
+
+# Rows 1 and 2 share a score. Row 4 has a different term frequency.
+select n, score > 0 as positive from (
+    select fts_match_word('alpha', title) as score, count(*) as n
+    from fts_boolean_score where fts_match_word('alpha', title) group by score
+) scored order by n;
 drop table fts_boolean_score;

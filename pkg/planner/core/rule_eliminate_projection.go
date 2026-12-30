@@ -189,6 +189,12 @@ func (pe *ProjectionEliminator) eliminate(p base.LogicalPlan, replace map[string
 	if isProj {
 		if child, ok := p.Children()[0].(*logicalop.LogicalProjection); ok && !expression.ExprsHasSideEffects(child.Exprs) {
 			ctx := p.SCtx()
+			// Keep an unbound match in its own query block until the FTS rules
+			// replace it with a score column. Inlining it into an outer expression
+			// would turn a reference to the score into a wrapped match.
+			if ctx.GetSessionVars().StmtCtx.FTSFunctionIsUsed && containsFullTextSearchFn(child.Exprs) {
+				return p
+			}
 			for i := range proj.Exprs {
 				proj.Exprs[i] = ruleutil.ReplaceColumnOfExpr(proj.Exprs[i], child.Exprs, child.Schema())
 				foldedExpr := expression.FoldConstant(ctx.GetExprCtx(), proj.Exprs[i])
