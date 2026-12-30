@@ -7,7 +7,7 @@
         "Plan": [
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -16,7 +16,7 @@
         "Plan": [
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:body(body) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.body"
+          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:body(body) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.body, wordDefaults:[test.t1.body WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -25,7 +25,7 @@
         "Plan": [
           "TableReader 3333.33 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 3333.33 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "  └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -35,7 +35,7 @@
           "TableReader 2666.67 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 2666.67 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 2666.67 mpp[tiflash]  gt(length(test.t1.title), 1)",
-          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[gt(length(test.t1.title), 1)]"
         ],
         "Warn": null
       },
@@ -46,7 +46,7 @@
           "└─ExchangeSender 2666.67 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 2666.67 mpp[tiflash]  test.t1.title",
           "    └─Selection 2666.67 mpp[tiflash]  gt(length(test.t1.title), 1)",
-          "      └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "      └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[gt(length(test.t1.title), 1)]"
         ],
         "Warn": null
       },
@@ -57,7 +57,7 @@
           "└─TableReader 1.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 1.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─HashAgg 1.00 mpp[tiflash]  funcs:count(test.t1.id)->Column#7",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -68,7 +68,7 @@
           "└─TableReader 1.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 1.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─HashAgg 1.00 mpp[tiflash]  funcs:count(test.t1.id)->Column#7",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -78,7 +78,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  test.t1.id",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -88,7 +88,7 @@
           "TableReader 3333.33 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 3333.33 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 3333.33 mpp[tiflash]  test.t1.id",
-          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -99,7 +99,7 @@
           "└─ExchangeSender 8000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 8000.00 mpp[tiflash]  test.t1.id",
           "    └─Selection 8000.00 mpp[tiflash]  gt(length(test.t1.body), 10)",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[gt(length(test.t1.body), 10)]"
         ],
         "Warn": null
       },
@@ -109,7 +109,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  _FTS_SCORE->Column#5",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -119,7 +119,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  _FTS_SCORE->Column#5, _FTS_SCORE->Column#6",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -129,7 +129,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  _FTS_SCORE->Column#5",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:body(body) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.body->_FTS_SCORE"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:body(body) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.body->_FTS_SCORE, wordDefaults:[test.t1.body WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -139,7 +139,7 @@
           "TableReader 3333.33 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 3333.33 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 3333.33 mpp[tiflash]  _FTS_SCORE->Column#5",
-          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -150,7 +150,7 @@
           "└─ExchangeSender 2666.67 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 2666.67 mpp[tiflash]  _FTS_SCORE->Column#5",
           "    └─Selection 2666.67 mpp[tiflash]  gt(length(test.t1.title), 1)",
-          "      └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.title), 1)]"
         ],
         "Warn": null
       },
@@ -159,7 +159,7 @@
         "Plan": [
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -168,7 +168,7 @@
         "Plan": [
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:body(body) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.body->_FTS_SCORE"
+          "  └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:body(body) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.body->_FTS_SCORE, wordDefaults:[test.t1.body WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -177,7 +177,7 @@
         "Plan": [
           "TableReader 3333.33 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 3333.33 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "  └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -187,7 +187,7 @@
           "TableReader 2666.67 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 2666.67 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 2666.67 mpp[tiflash]  gt(length(test.t1.title), 1)",
-          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.title), 1)]"
         ],
         "Warn": null
       },
@@ -198,7 +198,7 @@
           "└─ExchangeSender 2666.67 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 2666.67 mpp[tiflash]  test.t1.title, _FTS_SCORE->Column#5",
           "    └─Selection 2666.67 mpp[tiflash]  gt(length(test.t1.title), 1)",
-          "      └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.title), 1)]"
         ],
         "Warn": null
       },
@@ -208,7 +208,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  test.t1.id, _FTS_SCORE->Column#5",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -218,7 +218,7 @@
           "TableReader 3333.33 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 3333.33 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 3333.33 mpp[tiflash]  test.t1.id, _FTS_SCORE->Column#5",
-          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -229,7 +229,7 @@
           "└─ExchangeSender 8000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 8000.00 mpp[tiflash]  test.t1.id, _FTS_SCORE->Column#5",
           "    └─Selection 8000.00 mpp[tiflash]  gt(length(test.t1.body), 10)",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.body), 10)]"
         ],
         "Warn": null
       },
@@ -239,7 +239,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  _FTS_SCORE->Column#5, test.t1.id",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -249,7 +249,7 @@
           "TableReader 3333.33 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 3333.33 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 3333.33 mpp[tiflash]  _FTS_SCORE->Column#5, test.t1.id",
-          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "    └─TableRangeScan 3333.33 mpp[tiflash] table:t1, index:title(title) range:(10,+inf], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -260,7 +260,7 @@
           "└─ExchangeSender 8000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 8000.00 mpp[tiflash]  _FTS_SCORE->Column#5, test.t1.id",
           "    └─Selection 8000.00 mpp[tiflash]  gt(length(test.t1.body), 10)",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.body), 10)]"
         ],
         "Warn": null
       },
@@ -269,7 +269,7 @@
         "Plan": [
           "TableReader 1.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 1.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableRangeScan 1.00 mpp[tiflash] table:t1, index:title(title) range:[1,1], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "  └─TableRangeScan 1.00 mpp[tiflash] table:t1, index:title(title) range:[1,1], keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -282,8 +282,8 @@
           "    └─HashJoin 12500.00 mpp[tiflash]  inner join, equal:[eq(test.t1.id, test.t2.id)]",
           "      ├─ExchangeReceiver(Build) 10000.00 mpp[tiflash]  ",
           "      │ └─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: Broadcast, Compression: FAST",
-          "      │   └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title",
-          "      └─TableFullScan(Probe) 10000.00 mpp[tiflash] table:t2, index:title(title) keep order:false, stats:pseudo, ftsIndex:world IN test.t2.title"
+          "      │   └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed",
+          "      └─TableFullScan(Probe) 10000.00 mpp[tiflash] table:t2, index:title(title) keep order:false, stats:pseudo, ftsIndex:world IN test.t2.title, wordDefaults:[test.t2.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -292,7 +292,7 @@
         "Plan": [
           "TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableRangeScan 10.00 mpp[tiflash] table:t_common, index:title(title) range:[1,1], keep order:false, stats:pseudo, ftsIndex:hello IN test.t_common.title"
+          "  └─TableRangeScan 10.00 mpp[tiflash] table:t_common, index:title(title) range:[1,1], keep order:false, stats:pseudo, ftsIndex:hello IN test.t_common.title, wordDefaults:[test.t_common.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -302,7 +302,7 @@
           "TableReader 8000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 8000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 8000.00 mpp[tiflash]  test.t_rowid.title",
-          "    └─TableRangeScan 10000.00 mpp[tiflash] table:t_rowid, index:title(title) range:[-2,0), keep order:false, stats:pseudo, ftsIndex:hello IN test.t_rowid.title"
+          "    └─TableRangeScan 10000.00 mpp[tiflash] table:t_rowid, index:title(title) range:[-2,0), keep order:false, stats:pseudo, ftsIndex:hello IN test.t_rowid.title, wordDefaults:[test.t_rowid.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -312,7 +312,7 @@
           "Sort 10000.00 root  test.t1.id",
           "└─TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": [
           "[planner:1815]Optimizer Hint ORDER_INDEX is inapplicable for a full-text index because it does not provide natural order"
@@ -324,7 +324,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  test.t_multi.id",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:hello IN test.t_multi.a, test.t_multi.b"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:hello IN test.t_multi.a, test.t_multi.b, wordDefaults:[test.t_multi.a WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t_multi.b WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -334,7 +334,7 @@
           "TableReader 10000.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 10000.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Projection 10000.00 mpp[tiflash]  test.t_multi.id",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:((apple IN test.t_multi.a AND boy IN test.t_multi.b) OR (banana IN test.t_multi.a AND NOT(girl IN test.t_multi.b)))"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:((apple IN test.t_multi.a AND boy IN test.t_multi.b) OR (banana IN test.t_multi.a AND NOT(girl IN test.t_multi.b))), wordDefaults:[test.t_multi.a WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t_multi.b WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -343,7 +343,7 @@
         "Plan": [
           "TableReader 1.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 1.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "  └─TableFullScan 1.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:((foo IN test.t_multi.a OR bar IN test.t_multi.b) AND (filter(/path/to/ IN test.t_multi.c) AND (filter(first IN test.t_multi.d) OR filter(second IN test.t_multi.d))))"
+          "  └─TableFullScan 1.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:((foo IN test.t_multi.a OR bar IN test.t_multi.b) AND (filter(/path/to/ IN test.t_multi.c) AND (filter(first IN test.t_multi.d) OR filter(second IN test.t_multi.d)))), wordDefaults:[test.t_multi.a WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t_multi.b WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false], test.t_multi.c WITH PARSER PATH_HIERARCHY [operator=OR, distance=0, last_as_prefix=false], test.t_multi.d WITH PARSER EXACT [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -353,7 +353,7 @@
           "TableReader 250.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 250.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 250.00 mpp[tiflash]  like(test.t_multi.b, \"abcd%wxyz\", 92)",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t_multi.a AND filter(abcd wxyz IN test.t_multi.b))"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t_multi.a AND filter(abcd wxyz IN test.t_multi.b)), wordDefaults:[test.t_multi.a WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t_multi.b WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[like(test.t_multi.b, \"abcd%wxyz\", 92)]"
         ],
         "Warn": null
       },
@@ -364,7 +364,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "      └─TableFullScan 250.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:top10 (foo IN test.t_multi.a AND filter(/path/to/ IN test.t_multi.c))->_FTS_SCORE"
+          "      └─TableFullScan 250.00 mpp[tiflash] table:t_multi, index:ft_multi(a, b, c, d) keep order:false, stats:pseudo, ftsIndex:top10 (foo IN test.t_multi.a AND filter(/path/to/ IN test.t_multi.c))->_FTS_SCORE, wordDefaults:[test.t_multi.a WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t_multi.c WITH PARSER PATH_HIERARCHY [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       }
@@ -396,7 +396,7 @@
           "TableReader 250.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 250.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 250.00 mpp[tiflash]  like(test.t.char_ngram, \"abcd%wxyz\", 92)",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND (filter(abcd IN test.t.char_ngram) AND filter(wxyz IN test.t.char_ngram)))"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND (filter(abcd IN test.t.char_ngram) AND filter(wxyz IN test.t.char_ngram))), wordDefaults:[test.t.anchor WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t.char_ngram WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[like(test.t.char_ngram, \"abcd%wxyz\", 92)]"
         ],
         "Warn": null
       },
@@ -406,7 +406,7 @@
           "TableReader 1.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 1.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 1.00 mpp[tiflash]  ilike(test.t.word_ci, \"Alpha-Beta%Gamma\", 92)",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND filter(alpha beta gamma IN test.t.word_ci))"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND filter(alpha beta gamma IN test.t.word_ci)), wordDefaults:[test.t.anchor WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t.word_ci WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[ilike(test.t.word_ci, \"Alpha-Beta%Gamma\", 92)]"
         ],
         "Warn": null
       },
@@ -416,7 +416,7 @@
           "TableReader 250.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 250.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 250.00 mpp[tiflash]  like(test.t.path, \"/path/to/prefix%\", 92)",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND filter(/path/to/ IN test.t.path))"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND filter(/path/to/ IN test.t.path)), wordDefaults:[test.t.anchor WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t.path WITH PARSER PATH_HIERARCHY [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[like(test.t.path, \"/path/to/prefix%\", 92)]"
         ],
         "Warn": null
       },
@@ -426,7 +426,7 @@
           "TableReader 493.75 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 493.75 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 493.75 mpp[tiflash]  or(like(test.t.char_ngram, \"abcd%\", 92), like(test.t.path, \"/path/to/prefix%\", 92))",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND (filter(abcd IN test.t.char_ngram) OR filter(/path/to/ IN test.t.path)))"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:(foo IN test.t.anchor AND (filter(abcd IN test.t.char_ngram) OR filter(/path/to/ IN test.t.path))), wordDefaults:[test.t.anchor WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t.char_ngram WITH PARSER NGRAM [operator=AND, distance=0, last_as_prefix=false], test.t.path WITH PARSER PATH_HIERARCHY [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[or(like(test.t.char_ngram, \"abcd%\", 92), like(test.t.path, \"/path/to/prefix%\", 92))]"
         ],
         "Warn": null
       },
@@ -436,7 +436,7 @@
           "TableReader 9784.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 9784.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 9784.00 mpp[tiflash]  not(like(test.t.char_ngram, \"abcd%\", 92))",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:foo IN test.t.anchor"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:foo IN test.t.anchor, wordDefaults:[test.t.anchor WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[not(like(test.t.char_ngram, \"abcd%\", 92))]"
         ],
         "Warn": null
       },
@@ -446,7 +446,7 @@
           "TableReader 3500.00 root  MppVersion: 3, data:ExchangeSender",
           "└─ExchangeSender 3500.00 mpp[tiflash]  ExchangeType: PassThrough",
           "  └─Selection 3500.00 mpp[tiflash]  or(like(test.t.char_ngram, \"abcd%\", 92), gt(test.t.id, 10))",
-          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:foo IN test.t.anchor"
+          "    └─TableFullScan 10000.00 mpp[tiflash] table:t, index:ft(anchor, char_ngram, word_ci, path) keep order:false, stats:pseudo, ftsIndex:foo IN test.t.anchor, wordDefaults:[test.t.anchor WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:NoScore, topK:not pushed, residual:[or(like(test.t.char_ngram, \"abcd%\", 92), gt(test.t.id, 10))]"
         ],
         "Warn": null
       }
@@ -461,7 +461,7 @@
           "TopN 1.00 root  _FTS_SCORE:desc, offset:0, count:10",
           "└─TableReader 1.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 1.00 mpp[tiflash]  ExchangeType: PassThrough",
-          "    └─TableFullScan 1.00 mpp[tiflash] table:t, index:ft(anchor, filter_a, filter_b, filter_c) keep order:false, stats:pseudo, ftsIndex:top10 ((foo IN test.t.anchor AND filter(one IN test.t.filter_a)) AND filter((filter(two IN test.t.filter_b) AND filter(three IN test.t.filter_c))))->_FTS_SCORE"
+          "    └─TableFullScan 1.00 mpp[tiflash] table:t, index:ft(anchor, filter_a, filter_b, filter_c) keep order:false, stats:pseudo, ftsIndex:top10 ((foo IN test.t.anchor AND filter(one IN test.t.filter_a)) AND filter((filter(two IN test.t.filter_b) AND filter(three IN test.t.filter_c))))->_FTS_SCORE, wordDefaults:[test.t.anchor WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false], test.t.filter_a WITH PARSER EXACT [operator=OR, distance=0, last_as_prefix=false], test.t.filter_b WITH PARSER EXACT [operator=OR, distance=0, last_as_prefix=false], test.t.filter_c WITH PARSER EXACT [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       }
@@ -477,7 +477,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE, offset:0, count:10",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -488,7 +488,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -499,7 +499,7 @@
           "└─TableReader 110.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 110.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 110.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:110",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top110 hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top110 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -511,7 +511,7 @@
           "  └─ExchangeSender 110.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 110.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:110",
           "      └─Selection 3333.33 mpp[tiflash]  gt(test.t1.id, 10)",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(test.t1.id, 10)]"
         ],
         "Warn": null
       },
@@ -522,7 +522,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -534,7 +534,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -545,7 +545,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -557,7 +557,7 @@
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
           "      └─Selection 3333.33 mpp[tiflash]  gt(test.t1.id, 10)",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(test.t1.id, 10)]"
         ],
         "Warn": null
       },
@@ -568,7 +568,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -580,7 +580,7 @@
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
           "      └─Selection 8000.00 mpp[tiflash]  gt(length(test.t1.body), 10)",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.body), 10)]"
         ],
         "Warn": null
       },
@@ -592,7 +592,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -604,7 +604,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -616,7 +616,7 @@
           "  └─TableReader 110.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 110.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 110.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:110",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top110 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top110 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -629,7 +629,7 @@
           "    └─ExchangeSender 110.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 110.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:110",
           "        └─Selection 3333.33 mpp[tiflash]  gt(test.t1.id, 10)",
-          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(test.t1.id, 10)]"
         ],
         "Warn": null
       },
@@ -640,7 +640,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE, offset:0, count:10",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed"
         ],
         "Warn": null
       },
@@ -651,7 +651,7 @@
           "└─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -662,7 +662,7 @@
           "└─TableReader 110.00 root  MppVersion: 3, data:ExchangeSender",
           "  └─ExchangeSender 110.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 110.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:110",
-          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top110 hello IN test.t1.title->_FTS_SCORE"
+          "      └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top110 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -674,7 +674,7 @@
           "  └─ExchangeSender 110.00 mpp[tiflash]  ExchangeType: PassThrough",
           "    └─TopN 110.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:110",
           "      └─Selection 3333.33 mpp[tiflash]  gt(test.t1.id, 10)",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(test.t1.id, 10)]"
         ],
         "Warn": null
       },
@@ -686,7 +686,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -698,7 +698,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -710,7 +710,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -723,7 +723,7 @@
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
           "        └─Selection 3333.33 mpp[tiflash]  gt(test.t1.id, 10)",
-          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(test.t1.id, 10)]"
         ],
         "Warn": null
       },
@@ -735,7 +735,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -748,7 +748,7 @@
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
           "        └─Selection 8000.00 mpp[tiflash]  gt(length(test.t1.body), 10)",
-          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.body), 10)]"
         ],
         "Warn": null
       },
@@ -760,7 +760,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -773,7 +773,7 @@
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
           "        └─Selection 3333.33 mpp[tiflash]  gt(test.t1.id, 10)",
-          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(test.t1.id, 10)]"
         ],
         "Warn": null
       },
@@ -785,7 +785,7 @@
           "  └─TableReader 10.00 root  MppVersion: 3, data:ExchangeSender",
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
-          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE"
+          "        └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:top10 hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed"
         ],
         "Warn": null
       },
@@ -798,7 +798,7 @@
           "    └─ExchangeSender 10.00 mpp[tiflash]  ExchangeType: PassThrough",
           "      └─TopN 10.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:10",
           "        └─Selection 8000.00 mpp[tiflash]  gt(length(test.t1.body), 10)",
-          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE"
+          "          └─TableFullScan 10000.00 mpp[tiflash] table:t1, index:title(title) keep order:false, stats:pseudo, ftsIndex:hello IN test.t1.title->_FTS_SCORE, wordDefaults:[test.t1.title WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:not pushed, residual:[gt(length(test.t1.body), 10)]"
         ],
         "Warn": null
       }
@@ -817,7 +817,7 @@
           "│     └─TableReader 5.00 root  MppVersion: 3, data:ExchangeSender",
           "│       └─ExchangeSender 5.00 mpp[tiflash]  ExchangeType: PassThrough",
           "│         └─TopN 5.00 mpp[tiflash]  _FTS_SCORE:desc, offset:0, count:5",
-          "│           └─TableFullScan 10000.00 mpp[tiflash] table:c, index:body(body) keep order:false, stats:pseudo, ftsIndex:top5 hello IN test.file_chunks.body->_FTS_SCORE",
+          "│           └─TableFullScan 10000.00 mpp[tiflash] table:c, index:body(body) keep order:false, stats:pseudo, ftsIndex:top5 hello IN test.file_chunks.body->_FTS_SCORE, wordDefaults:[test.file_chunks.body WITH PARSER STANDARD [operator=OR, distance=0, last_as_prefix=false]], score:WithScore, topK:pushed",
           "└─TableReader(Probe) 9990.00 root  data:Selection",
           "  └─Selection 9990.00 cop[tikv]  not(isnull(test.files.file_id))",
           "    └─TableFullScan 10000.00 cop[tikv] table:files keep order:false, stats:pseudo"
