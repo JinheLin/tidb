@@ -4135,8 +4135,8 @@ def go_deps():
         name = "com_github_pingcap_tipb",
         build_file_proto_mode = "disable_global",
         importpath = "github.com/pingcap/tipb",
-        sum = "h1:azVrtDYnR3aQNMCrTEh7Ji1isXgi+UN1UsRTQb/0Z8E=",
-        version = "v0.0.0-20261226104219-e6d5cd648f7d",
+        sum = "h1:eibH7tmkBPyz63SMWqAYzRLa7Vfy8upfhKEWJzMf+og=",
+        version = "v0.0.0-20261227023034-6f7de16ed0fa",
     )
     go_repository(
         name = "com_github_pkg_browser",

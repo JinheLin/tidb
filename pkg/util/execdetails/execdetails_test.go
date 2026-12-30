@@ -588,6 +588,7 @@ func TestFTSExecutionSummary(t *testing.T) {
 	require.NotContains(t, scan.String(), "fts:{")
 	record(&tipb.FTSExecutionSummary{})
 	require.Contains(t, scan.String(), "fts:{tokens:?, expanded_terms:0")
+	require.Contains(t, scan.String(), "eval:0s, score:0s}")
 
 	// The same query can run over indexed, fallback and legacy tasks together.
 	one, two, three, ns := uint64(1), uint64(2), uint64(3), uint64(time.Millisecond)
@@ -604,12 +605,15 @@ func TestFTSExecutionSummary(t *testing.T) {
 		TopKOutputCount:     &two,
 	})
 	snapshot := scan.stats.Clone()
+	evalNs, fallbackScoreNs := 5*ns, 3*ns
 	record(&tipb.FTSExecutionSummary{
 		QueryTokenCount:        &two,
 		ShardCount:             &one,
 		FullFallbackShardCount: &one,
 		UnindexedReadCount:     &three,
 		FallbackEvalCount:      &two,
+		FallbackEvalTimeSumNs:  &evalNs,
+		FallbackScoreTimeSumNs: &fallbackScoreNs,
 		FallbackMatchCount:     &one,
 		RowLookupCount:         &two,
 		TopKOutputCount:        &one,
@@ -620,8 +624,9 @@ func TestFTSExecutionSummary(t *testing.T) {
 	require.Contains(t, out, "fts:{tokens:2, expanded_terms:2, tokenize:0s, shards:2,")
 	require.Contains(t, out, "full_fallback_shards:1")
 	require.Contains(t, out, "segments:3, matches:3")
-	require.Contains(t, out, "score:1ms")
-	require.Contains(t, out, "fallback:{read_rows:3, read:0s, evaluated:2, matched:1")
+	require.Contains(t, out, "bm25_stats:0s, score:1ms}")
+	require.Contains(t, out, "fallback:{read_rows:3, read:0s, evaluated:2, matched:1, eval:5ms, score:3ms}")
+	require.Contains(t, snapshot.String(), "eval:0s, score:0s}")
 	require.Contains(t, out, "topk:{output:3")
 	require.Contains(t, out, "lookup:{used:true, rows:3,")
 	require.Contains(t, snapshot.String(), "lookup:{used:true, rows:1,")
@@ -631,8 +636,11 @@ func TestFTSExecutionSummary(t *testing.T) {
 	merged.Merge(snapshot)
 	merged.Merge(&scan.stats)
 	require.Contains(t, merged.String(), "fts:{tokens:2, expanded_terms:4")
-	require.Contains(t, merged.String(), "score:2ms")
+	require.Contains(t, merged.String(), "bm25_stats:0s, score:2ms}")
+	require.Contains(t, merged.String(), "eval:5ms, score:3ms}")
 	require.Contains(t, merged.String(), "lookup:{used:true, rows:4,")
+	merged.Merge(&scan.stats)
+	require.Contains(t, merged.String(), "eval:10ms, score:6ms}")
 	require.Contains(t, snapshot.String(), "lookup:{used:true, rows:1,")
 	require.Equal(t, out, scan.String())
 
@@ -643,6 +651,7 @@ func TestFTSExecutionSummary(t *testing.T) {
 	summary.Fts = &tipb.FTSExecutionSummary{ShardCount: &one}
 	merged.mergeExecSummary(summary)
 	require.Contains(t, merged.String(), "fts:{tokens:?,")
+	require.Contains(t, merged.String(), "eval:10ms, score:6ms}")
 }
 
 func TestRuntimeStatsWithCommit(t *testing.T) {

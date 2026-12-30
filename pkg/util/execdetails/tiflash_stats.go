@@ -53,6 +53,7 @@ type ftsScanStats struct {
 	unindexedReadCount              uint64
 	fallbackEvalCount               uint64
 	fallbackEvalTimeSumNs           uint64
+	fallbackScoreTimeSumNs          uint64
 	fallbackMatchCount              uint64
 	ftsCandidateCount               uint64
 	rowLookupTimeSumNs              uint64
@@ -90,6 +91,7 @@ func (s *TiflashStats) mergeFTSSummary(pb *tipb.FTSExecutionSummary) {
 		unindexedReadCount:              pb.GetUnindexedReadCount(),
 		fallbackEvalCount:               pb.GetFallbackEvalCount(),
 		fallbackEvalTimeSumNs:           pb.GetFallbackEvalTimeSumNs(),
+		fallbackScoreTimeSumNs:          pb.GetFallbackScoreTimeSumNs(),
 		fallbackMatchCount:              pb.GetFallbackMatchCount(),
 		ftsCandidateCount:               pb.GetFtsCandidateCount(),
 		rowLookupTimeSumNs:              pb.GetRowLookupTimeSumNs(),
@@ -143,6 +145,7 @@ func (s *TiflashStats) mergeFTS(next *ftsScanStats) {
 	f.unindexedReadCount += next.unindexedReadCount
 	f.fallbackEvalCount += next.fallbackEvalCount
 	f.fallbackEvalTimeSumNs += next.fallbackEvalTimeSumNs
+	f.fallbackScoreTimeSumNs += next.fallbackScoreTimeSumNs
 	f.fallbackMatchCount += next.fallbackMatchCount
 	f.ftsCandidateCount += next.ftsCandidateCount
 	f.rowLookupTimeSumNs += next.rowLookupTimeSumNs
@@ -181,9 +184,12 @@ func (f *ftsScanStats) String() string {
 		f.indexCrossSourceMvccInputCount, f.indexCrossSourceMvccOutputCount, f.indexHitCount,
 		duration(f.indexPrepareTimeSumNs), duration(f.indexQueryTimeSumNs), duration(f.indexCrossSourceMvccTimeSumNs),
 		duration(f.bm25StatsTimeSumNs), duration(f.scoreTimeSumNs))
-	fmt.Fprintf(&b, ", fallback:{read_rows:%d, read:%s, evaluated:%d, matched:%d, eval:%s}, merge:{rows:%d, time:%s}",
+	// Fallback score measures matching and scoring on prepared documents within
+	// eval. NoScore queries and older summaries without this field report zero.
+	fmt.Fprintf(&b, ", fallback:{read_rows:%d, read:%s, evaluated:%d, matched:%d, eval:%s, score:%s}, merge:{rows:%d, time:%s}",
 		f.unindexedReadCount, duration(f.unindexedReadTimeSumNs), f.fallbackEvalCount, f.fallbackMatchCount,
-		duration(f.fallbackEvalTimeSumNs), f.mergeMvccOutputCount, duration(f.mergeMvccTimeSumNs))
+		duration(f.fallbackEvalTimeSumNs), duration(f.fallbackScoreTimeSumNs),
+		f.mergeMvccOutputCount, duration(f.mergeMvccTimeSumNs))
 	fmt.Fprintf(&b, ", candidates:%d, topk:{output:%d, time:%s}, lookup:{used:%t, rows:%d, time:%s}}",
 		f.ftsCandidateCount, f.topKOutputCount, duration(f.topKTimeSumNs), f.usedRowLookup, f.rowLookupCount, duration(f.rowLookupTimeSumNs))
 	return b.String()
