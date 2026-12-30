@@ -248,6 +248,10 @@ func (e *basicCopRuntimeStats) String() string {
 		}
 		buf.WriteString(", ")
 		buf.WriteString(e.tiflashStats.scanContext.String())
+		if e.tiflashStats.fts != nil {
+			buf.WriteString(", ")
+			buf.WriteString(e.tiflashStats.fts.String())
+		}
 	}
 	return buf.String()
 }
@@ -267,6 +271,7 @@ func (e *basicCopRuntimeStats) Clone() RuntimeStats {
 			waitSummary:         e.tiflashStats.waitSummary.Clone(),
 			networkSummary:      e.tiflashStats.networkSummary.Clone(),
 		}
+		stats.tiflashStats.mergeFTS(e.tiflashStats.fts)
 	}
 	return stats
 }
@@ -287,6 +292,7 @@ func (e *basicCopRuntimeStats) Merge(rs RuntimeStats) {
 		if e.tiflashStats == nil {
 			e.tiflashStats = &TiflashStats{}
 		}
+		e.tiflashStats.mergeFTS(tmp.tiflashStats.fts)
 		e.tiflashStats.scanContext.Merge(tmp.tiflashStats.scanContext)
 		e.tiflashStats.columnarScanContext.Merge(tmp.tiflashStats.columnarScanContext)
 		e.tiflashStats.waitSummary.Merge(tmp.tiflashStats.waitSummary)
@@ -300,6 +306,12 @@ func (e *basicCopRuntimeStats) mergeExecSummary(summary *tipb.ExecutorExecutionS
 	e.rows += (int64(*summary.NumProducedRows))
 	e.threads += int32(summary.GetConcurrency())
 	e.procTimes.Add(Duration(int64(*summary.TimeProcessedNs)))
+	if fts := summary.GetFts(); fts != nil {
+		if e.tiflashStats == nil {
+			e.tiflashStats = &TiflashStats{}
+		}
+		e.tiflashStats.mergeFTSSummary(fts)
+	}
 	if tiflashScanContext := summary.GetTiflashScanContext(); tiflashScanContext != nil {
 		if e.tiflashStats == nil {
 			e.tiflashStats = &TiflashStats{}
@@ -405,6 +417,10 @@ func (crs *CopRuntimeStats) String() string {
 					if !crs.stats.tiflashStats.networkSummary.Empty() {
 						buf.WriteString(", ")
 						buf.WriteString(crs.stats.tiflashStats.networkSummary.String())
+					}
+					if crs.stats.tiflashStats.fts != nil {
+						buf.WriteString(", ")
+						buf.WriteString(crs.stats.tiflashStats.fts.String())
 					}
 					if !crs.stats.tiflashStats.columnarScanContext.Empty() {
 						buf.WriteString(", ")
