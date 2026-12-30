@@ -636,6 +636,26 @@ func TestTiFlashFTSIndexJoin(t *testing.T) {
 	testkit.SetTiFlashReplica(t, dom, "test", "file_chunks")
 
 	runFTSExplainCases(t, tk, "TestTiFlashFTSIndexJoin")
+
+	const match = "fts_match_word('hello', c.body)"
+	const query = "explain format='brief' select f.path, c.body from files f join file_chunks c on f.file_id = c.file_id where " + match
+	for _, sql := range []string{
+		query + " order by " + match + " desc limit 10",
+		query + " and length(c.body) > 3 order by " + match + " desc, c.chunk_id limit 3 offset 2",
+	} {
+		plan := strings.Join(testdata.ConvertRowsToStrings(tk.MustQuery(sql).Rows()), "\n")
+		require.Contains(t, plan, "->_FTS_SCORE")
+		require.NotContains(t, plan, "ftsIndex:top")
+		explain := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain)
+		require.Equal(t, 2, explain.TargetPlan.Schema().Len())
+	}
+	tk.MustContainErrMsg(query+" order by fts_match_word('other', c.body) limit 1", "must match the one in WHERE")
+
+	// A self-join shares table column IDs, but each alias has its own score.
+	const selfJoin = "explain select c.chunk_id from file_chunks c join file_chunks d on c.file_id = d.file_id where " + match
+	const other = "fts_match_word('hello', d.body)"
+	tk.MustContainErrMsg(selfJoin+" order by "+other+" desc limit 1", "FTS_MATCH_WORD()")
+	tk.MustQuery(selfJoin + " and fts_match_word('world', d.body) order by " + match + " desc limit 1")
 }
 
 // TestTiFlashFTSPredicateContracts checks that index coverage changes execution,

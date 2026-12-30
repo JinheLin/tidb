@@ -153,27 +153,23 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 		return false, nil
 	}
 
-	parent0 := v.getParent(0)
-	if parent0 == nil {
-		return false, nil
-	}
-	var planSelection *logicalop.LogicalSelection
+	// An inner join keeps TopN above its inputs. Bind the sort key to its
+	// source scan, but never limit that scan before the join filters or
+	// duplicates its rows.
+	var joins []*logicalop.LogicalJoin
 	var planTopN *logicalop.LogicalTopN
-	if selection, ok := parent0.(*logicalop.LogicalSelection); ok {
-		planSelection = selection
-		parent1 := v.getParent(1)
-		if parent1 == nil {
-			return false, nil
-		}
-		var ok bool
-		planTopN, ok = parent1.(*logicalop.LogicalTopN)
-		if !ok {
-			return false, nil
-		}
-	} else {
-		var ok bool
-		planTopN, ok = parent0.(*logicalop.LogicalTopN)
-		if !ok {
+	for i := 0; planTopN == nil; i++ {
+		switch p := v.getParent(i).(type) {
+		case *logicalop.LogicalSelection:
+			continue
+		case *logicalop.LogicalJoin:
+			if p.JoinType != base.InnerJoin || p.QueryBlockOffset() != ds.QueryBlockOffset() {
+				return false, nil
+			}
+			joins = append(joins, p)
+		case *logicalop.LogicalTopN:
+			planTopN = p
+		default:
 			return false, nil
 		}
 	}
@@ -185,6 +181,10 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 	item := planTopN.ByItems[0]
 	score := ds.FTSScoreColumn()
 	if ftsInfo := expression.InterpretFullTextSearchExpr(item.Expr); ftsInfo != nil {
+		// Index column IDs alone cannot distinguish the sides of a self-join.
+		if len(joins) > 0 && (planTopN.QueryBlockOffset() != ds.QueryBlockOffset() || !expression.ExprFromSchema(item.Expr, ds.Schema())) {
+			return false, nil
+		}
 		if !ftsScoreExprMatchesDataSource(ds, item.Expr) {
 			return false, plannererrors.ErrWrongUsage.FastGen("'%s()' in ORDER BY must match the one in WHERE. Use FTS_SCORE() for a boolean query", strings.ToUpper(ftsInfo.FuncName))
 		}
@@ -194,7 +194,15 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 	}
 
 	queryInfo.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
-	if planSelection == nil && item.Desc && len(planTopN.ByItems) == 1 {
+	// The scan acquired its score after the first column pruning pass.
+	// Join reordering must preserve it in each intermediate output schema.
+	for _, join := range joins {
+		if !join.Schema().Contains(score) {
+			join.Schema().Append(score)
+			join.SetOutputNames(append(join.OutputNames(), types.EmptyName))
+		}
+	}
+	if v.getParent(0) == planTopN && item.Desc && len(planTopN.ByItems) == 1 {
 		// Record the candidate bound. Physical scan construction checks the final
 		// table filters and handle restrictions before applying it to the index.
 		topK := planTopN.Offset + planTopN.Count
