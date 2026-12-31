@@ -67,26 +67,13 @@ func (ds *DataSource) FTSScoreColumn() *expression.Column {
 	return nil
 }
 
-// EnsureFTSScoreColumn reuses the column already bound to FTS_SCORE() when
-// predicate pushdown selects the index that will produce it.
+// EnsureFTSScoreColumn binds FTS_SCORE() before column pruning.
 func (ds *DataSource) EnsureFTSScoreColumn() *expression.Column {
 	if col := ds.FTSScoreColumn(); col != nil {
 		return col
 	}
-	col := &expression.Column{
-		UniqueID: ds.SCtx().GetSessionVars().AllocPlanColumnID(),
-		ID:       model.VirtualColFTSScoreID,
-		RetType:  NewFTSScoreFieldType(),
-		OrigName: "_FTS_SCORE",
-	}
-	ds.Columns = append(ds.Columns, &model.ColumnInfo{
-		Name:      ast.NewCIStr(col.OrigName),
-		ID:        col.ID,
-		FieldType: *col.RetType,
-	})
-	ds.Schema().Append(col)
 	ds.SetOutputNames(append(ds.OutputNames(), types.EmptyName))
-	return col
+	return ds.appendFTSScoreColumn()
 }
 
 // resolveFTSWherePredicate binds all FTS predicates owned by this
@@ -191,13 +178,30 @@ func (ds *DataSource) resolveFTSWherePredicate() error {
 		QueryFunc: ftsQueryFunc(rebuiltExpr),
 		MatchExpr: []tipb.Expr{matchExpr},
 	}
+	ds.bindFTSQuery(selected, queryInfo, removableCondIndexes)
+	return nil
+}
 
-	// A pre-bound FTS_SCORE() that survived pruning scores the whole tree.
-	// Single-match scoring is resolved separately after index selection.
-	if ds.FTSScoreColumn() != nil {
-		queryInfo.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
+func (ds *DataSource) appendFTSScoreColumn() *expression.Column {
+	scoreColumnInfo := &model.ColumnInfo{
+		Name:      ast.NewCIStr("_FTS_SCORE"),
+		ID:        model.VirtualColFTSScoreID,
+		FieldType: *NewFTSScoreFieldType(),
+	}
+	scoreColumn := &expression.Column{
+		UniqueID: ds.SCtx().GetSessionVars().AllocPlanColumnID(),
+		ID:       model.VirtualColFTSScoreID,
+		RetType:  NewFTSScoreFieldType(),
+		OrigName: "_FTS_SCORE",
 	}
 
+	ds.Columns = append(ds.Columns, scoreColumnInfo)
+	ds.Schema().Append(scoreColumn)
+	return scoreColumn
+}
+
+func (ds *DataSource) bindFTSQuery(selected *ftsIndexCandidate, queryInfo *tipb.FTSQueryInfo, removableCondIndexes intset.FastIntSet) {
+	rebuiltConds := selected.rebuiltConds
 	hadForceKeepOrder := selected.path.ForceKeepOrder
 	selected.path.ForceKeepOrder = false
 	// The inverted engine evaluates the whole access query in one stage, so
@@ -224,11 +228,15 @@ func (ds *DataSource) resolveFTSWherePredicate() error {
 	}
 	ds.PossibleAccessPaths = []*util.AccessPath{selected.path}
 	ds.AllPossibleAccessPaths = ds.PossibleAccessPaths
-	ds.EnsureFTSScoreColumn()
+	// Only FTS_SCORE() binds the score before predicate pushdown.
+	if ds.FTSScoreColumn() != nil {
+		queryInfo.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
+	} else {
+		ds.appendFTSScoreColumn()
+	}
 	if hadForceKeepOrder {
 		ds.SCtx().GetSessionVars().StmtCtx.SetHintWarning("Optimizer Hint ORDER_INDEX is inapplicable for a full-text index because it does not provide natural order")
 	}
-	return nil
 }
 
 func hasPublicFTSIndex(table *model.TableInfo) bool {
