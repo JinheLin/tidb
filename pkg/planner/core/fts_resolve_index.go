@@ -89,8 +89,8 @@ func mixedFTSScoreError() error {
 
 // Check after alias and position resolution, before LIMIT or pruning can
 // remove an invalid sort key.
-func checkFTSScoreUsage(input, plan base.LogicalPlan, order *logicalop.LogicalSort, hasLimit bool) error {
-	if order != nil {
+func checkFTSScoreUsage(input, plan base.LogicalPlan, hasLimit bool) error {
+	if order, ok := plan.(*logicalop.LogicalSort); ok {
 		// rewriteSelectOrOrderBy has bound the score as the last column of
 		// the projection input, even when only ORDER BY uses it.
 		cols := input.Schema().Columns
