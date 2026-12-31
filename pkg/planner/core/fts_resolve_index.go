@@ -16,15 +16,104 @@ package core
 
 import (
 	"context"
+	"slices"
 
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
+	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/dbterror/plannererrors"
 	"github.com/pingcap/tipb/go-tipb"
 )
 
 const maxFTSTopK = ^uint32(0)
+
+func ftsScoreCall(expr ast.ExprNode) *ast.FuncCallExpr {
+	if fn, ok := getInnerFromParenthesesAndUnaryPlus(expr).(*ast.FuncCallExpr); ok && fn.FnName.L == ast.FTSScore {
+		return fn
+	}
+	return nil
+}
+
+func usesFTSScore(sel *ast.SelectStmt) bool {
+	return slices.ContainsFunc(sel.Fields.Fields, func(f *ast.SelectField) bool { return ftsScoreCall(f.Expr) != nil }) ||
+		sel.OrderBy != nil && slices.ContainsFunc(sel.OrderBy.Items, func(item *ast.ByItem) bool { return ftsScoreCall(item.Expr) != nil })
+}
+
+// Only standalone SELECT and ORDER BY items can reference the scan score.
+// Bind before folding and column pruning so the zero-argument call is a per-row value.
+func (b *PlanBuilder) rewriteSelectOrOrderBy(ctx context.Context, expr ast.ExprNode, p base.LogicalPlan,
+	aggMapper map[*ast.AggregateFuncExpr]int, windowMapper map[*ast.WindowFuncExpr]int,
+) (expression.Expression, base.LogicalPlan, error) {
+	fn := ftsScoreCall(expr)
+	if fn == nil {
+		return b.rewriteWithPreprocess(ctx, expr, p, aggMapper, windowMapper, true, nil)
+	}
+	if err := expression.VerifyArgsWrapper(fn.FnName.L, len(fn.Args)); err != nil {
+		return nil, nil, err
+	}
+	input := p
+	var proj *logicalop.LogicalProjection
+	if b.curClause == orderByClause {
+		proj, _ = p.(*logicalop.LogicalProjection)
+		if proj != nil {
+			input = proj.Children()[0]
+		}
+	}
+	sel, ok := input.(*logicalop.LogicalSelection)
+	if !ok || sel.QueryBlockOffset() != b.getSelectOffset() || !containsFullTextSearchFn(sel.Conditions) {
+		return nil, nil, plannererrors.ErrWrongUsage.FastGen("FTS_SCORE() requires a full-text match in WHERE of the same query block")
+	}
+	ds, ok := sel.Children()[0].(*logicalop.DataSource)
+	if !ok {
+		return nil, nil, plannererrors.ErrWrongUsage.FastGen("FTS_SCORE() requires a single-table full-text query")
+	}
+	score := ds.EnsureFTSScoreColumn()
+	if proj != nil && !proj.Schema().Contains(score) {
+		// buildSelect trims this sort-only column from the result. A position
+		// in ORDER BY must not be able to address it.
+		aux := score.Clone().(*expression.Column)
+		aux.IsHidden = true
+		proj.Exprs = append(proj.Exprs, score)
+		proj.Schema().Append(aux)
+		proj.SetOutputNames(append(proj.OutputNames(), types.EmptyName))
+	}
+	return score, p, nil
+}
+
+// Projection elimination can bring scores from different blocks onto the same scan.
+func mixedFTSScoreError() error {
+	return plannererrors.ErrWrongUsage.FastGen("FTS_SCORE() cannot be combined with individual FTS_MATCH_WORD() scores")
+}
+
+// Check after alias and position resolution, before LIMIT or pruning can
+// remove an invalid sort key.
+func checkFTSScoreUsage(input, plan base.LogicalPlan, hasLimit bool) error {
+	if order, ok := plan.(*logicalop.LogicalSort); ok {
+		// rewriteSelectOrOrderBy has bound the score as the last column of
+		// the projection input, even when only ORDER BY uses it.
+		cols := input.Schema().Columns
+		score := cols[len(cols)-1]
+		for i, item := range order.ByItems {
+			if score.EqualColumn(item.Expr) && (i != 0 || !hasLimit) {
+				return plannererrors.ErrWrongUsage.FastGen("FTS_SCORE() must be the first item in ORDER BY and requires LIMIT")
+			}
+			if expression.ContainsFullTextSearchFn(item.Expr) {
+				return mixedFTSScoreError()
+			}
+		}
+		plan = order.Children()[0]
+	}
+	proj, ok := plan.(*logicalop.LogicalProjection)
+	if !ok || proj.Children()[0] != input {
+		return plannererrors.ErrWrongUsage.FastGen("FTS_SCORE() requires a single-table full-text query")
+	}
+	if containsFullTextSearchFn(proj.Exprs) {
+		return mixedFTSScoreError()
+	}
+	return nil
+}
 
 // FullTextIndexPlanVisitor tracks the parent chain above each DataSource for
 // the FTS Projection and TopN resolvers.
@@ -148,17 +237,22 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 		return false, nil
 	}
 
-	if expression.InterpretFullTextSearchExpr(planTopN.ByItems[0].Expr) == nil {
+	queryInfo := ds.FTSQueryInfo()
+	item := planTopN.ByItems[0]
+	score := ds.FTSScoreColumn()
+	if expression.InterpretFullTextSearchExpr(item.Expr) != nil {
+		if queryInfo.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore {
+			return false, mixedFTSScoreError()
+		}
+		if !ftsScoreExprMatchesDataSource(ds, item.Expr) {
+			return false, plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in ORDER BY must match the one in WHERE")
+		}
+		item.Expr = score
+	} else if score == nil || !score.EqualColumn(item.Expr) {
 		return false, nil
 	}
-	queryInfo := ds.FTSQueryInfo()
-	if !ftsScoreExprMatchesDataSource(ds, planTopN.ByItems[0].Expr) {
-		return false, plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in ORDER BY must match the one in WHERE")
-	}
 
-	planTopN.ByItems[0].Expr = ds.Schema().Columns[len(ds.Schema().Columns)-1]
-	queryInfo.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
-	if planSelection == nil && planTopN.ByItems[0].Desc && len(planTopN.ByItems) == 1 {
+	if planSelection == nil && item.Desc && len(planTopN.ByItems) == 1 {
 		// Record the candidate bound. Physical scan construction checks the final
 		// table filters and handle restrictions before applying it to the index.
 		topK := planTopN.Offset + planTopN.Count
@@ -235,6 +329,9 @@ func (*FullTextIndexResolverProjection) onEnterDataSource(v *FullTextIndexPlanVi
 		if ftsInfo == nil {
 			continue
 		}
+		if queryInfo.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore {
+			return false, mixedFTSScoreError()
+		}
 		if !ftsScoreExprMatchesDataSource(ds, expr) {
 			return false, plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in SELECT must match the one in WHERE")
 		}
@@ -244,12 +341,11 @@ func (*FullTextIndexResolverProjection) onEnterDataSource(v *FullTextIndexPlanVi
 		return false, nil
 	}
 
-	scoreColumn := ds.Schema().Columns[len(ds.Schema().Columns)-1]
+	scoreColumn := ds.FTSScoreColumn()
 	for _, idx := range matchedProjections {
 		planProjection.Exprs[idx] = scoreColumn
 		planProjection.Schema().Columns[idx].RetType = logicalop.NewFTSScoreFieldType()
 	}
-	queryInfo.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
 	return true, nil
 }
 
@@ -303,10 +399,17 @@ func (o *FullTextIndexResolverRejectRemaining) visit(plan base.LogicalPlan) erro
 			return err
 		}
 		conditions := p.AllConds
-		if p.FTSQueryInfo() != nil {
+		if query := p.FTSQueryInfo(); query != nil {
 			conditions = p.PossibleAccessPaths[0].TableFilters
+			// Both scoring modes must agree with the final pruned scan schema.
+			query.QueryType = tipb.FTSQueryType_FTSQueryTypeNoScore
+			if p.FTSScoreColumn() != nil {
+				query.QueryType = tipb.FTSQueryType_FTSQueryTypeWithScore
+			}
+		} else if p.FTSScoreColumn() != nil || containsFullTextSearchFn(p.PushedDownConds) {
+			return unresolvedFTSWhereError()
 		}
-		if containsFullTextSearchFn(conditions) || p.FTSQueryInfo() == nil && containsFullTextSearchFn(p.PushedDownConds) {
+		if containsFullTextSearchFn(conditions) {
 			return unresolvedFTSWhereError()
 		}
 	case *logicalop.LogicalApply:
