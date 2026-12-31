@@ -82,6 +82,7 @@ func (b *PlanBuilder) rewriteSelectOrOrderBy(ctx context.Context, expr ast.ExprN
 	return score, p, nil
 }
 
+// Projection elimination can bring scores from different blocks onto the same scan.
 func mixedFTSScoreError() error {
 	return plannererrors.ErrWrongUsage.FastGen("FTS_SCORE() cannot be combined with individual FTS_MATCH_WORD() scores")
 }
@@ -172,18 +173,13 @@ func unresolvedFTSWhereError() error {
 	return plannererrors.ErrWrongUsage.FastGen(logicalop.FTSWhereSingleIndexErrMsg)
 }
 
-// Projection elimination can bring a single-match score from another block
-// onto this scan. Never mark branches as filters on a pre-bound total score.
-func bindFTSMatchScore(ds *logicalop.DataSource, expr expression.Expression, clause string) error {
-	query := ds.FTSQueryInfo()
-	if query.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore {
-		return mixedFTSScoreError()
+func ftsScoreExprMatchesDataSource(ds *logicalop.DataSource, expr expression.Expression) bool {
+	if ds == nil || ds.FTSQueryInfo() == nil || len(ds.FTSQueryInfo().MatchExpr) != 1 ||
+		len(ds.PossibleAccessPaths) != 1 || ds.PossibleAccessPaths[0].FTSQueryInfo == nil {
+		return false
 	}
 	candidate, ok := ds.BindFTSScoringExpression(expr, ds.PossibleAccessPaths[0].Index)
-	if !ok || len(query.MatchExpr) != 1 || !expression.FTSQueryPBMatchesScoringExpr(&query.MatchExpr[0], candidate) {
-		return plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in %s must match the one in WHERE", clause)
-	}
-	return nil
+	return ok && expression.FTSQueryPBMatchesScoringExpr(&ds.FTSQueryInfo().MatchExpr[0], candidate)
 }
 
 // FullTextIndexResolverTopN resolves matching ORDER BY FTS_MATCH_WORD() LIMIT
@@ -241,11 +237,15 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 		return false, nil
 	}
 
+	queryInfo := ds.FTSQueryInfo()
 	item := planTopN.ByItems[0]
 	score := ds.FTSScoreColumn()
 	if expression.InterpretFullTextSearchExpr(item.Expr) != nil {
-		if err := bindFTSMatchScore(ds, item.Expr, "ORDER BY"); err != nil {
-			return false, err
+		if queryInfo.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore {
+			return false, mixedFTSScoreError()
+		}
+		if !ftsScoreExprMatchesDataSource(ds, item.Expr) {
+			return false, plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in ORDER BY must match the one in WHERE")
 		}
 		item.Expr = score
 	} else if score == nil || !score.EqualColumn(item.Expr) {
@@ -260,7 +260,7 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 			topK = uint64(maxFTSTopK)
 		}
 		topKValue := uint32(topK)
-		ds.FTSQueryInfo().TopK = &topKValue
+		queryInfo.TopK = &topKValue
 	}
 	return true, nil
 }
@@ -322,14 +322,18 @@ func (*FullTextIndexResolverProjection) onEnterDataSource(v *FullTextIndexPlanVi
 		return false, nil
 	}
 
+	queryInfo := ds.FTSQueryInfo()
 	matchedProjections := make([]int, 0, len(planProjection.Exprs))
 	for i, expr := range planProjection.Exprs {
 		ftsInfo := expression.InterpretFullTextSearchExpr(expr)
 		if ftsInfo == nil {
 			continue
 		}
-		if err := bindFTSMatchScore(ds, expr, "SELECT"); err != nil {
-			return false, err
+		if queryInfo.QueryType == tipb.FTSQueryType_FTSQueryTypeWithScore {
+			return false, mixedFTSScoreError()
+		}
+		if !ftsScoreExprMatchesDataSource(ds, expr) {
+			return false, plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in SELECT must match the one in WHERE")
 		}
 		matchedProjections = append(matchedProjections, i)
 	}
