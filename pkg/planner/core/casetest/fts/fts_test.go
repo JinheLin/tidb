@@ -59,7 +59,7 @@ func runFTSExplainCases(t *testing.T, tk *testkit.TestKit, caseName string) {
 	}
 }
 
-const unresolvedFTSWhereErr = "[planner:1221]All FTS_MATCH_WORD() predicates in WHERE must be fully executable by a single full-text index."
+const unresolvedFTSWhereErr = "[planner:1221]All full-text predicates in WHERE must be fully executable by a single full-text index."
 
 func TestTiFlashFTSIndexWhere(t *testing.T) {
 	setupStarterFTSTest(t)
@@ -219,6 +219,56 @@ func TestTiFlashFTSIndexWhere(t *testing.T) {
 					" order by score desc limit 1").CheckContain("ftsIndex:top1 " + score)
 			})
 		}
+	})
+	t.Run("duplicate fields after resolving the default parser", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		for _, name := range []string{"FTS_MATCH_WORD", "FTS_MATCH_PHRASE"} {
+			tk.MustContainErrMsg("explain select id from t_multi where "+name+"('fast recovery', a, a with parser standard)",
+				name+" contains duplicate field")
+		}
+	})
+	t.Run("phrase binding and score matching", func(t *testing.T) {
+		tk := testkit.NewTestKitWithSession(t, store, tk.Session())
+		const phrase = "fts_match_phrase('fast recovery', a with parser standard, slop => 2)"
+		const exact = "fts_match_phrase('fast recovery', a)"
+		const word = "fts_match_word('fast recovery', a)"
+		const phrasePlan = "PHRASE(fast recovery IN test.t_multi.a WITH PARSER STANDARD, slop=2)"
+		const wordPlan = "fast recovery IN test.t_multi.a"
+		tk.MustQuery("explain format='brief' select id, " + phrase + " as score from t_multi where " + phrase + " order by score desc limit 3").
+			CheckContain("ftsIndex:top3 " + phrasePlan + "->_FTS_SCORE")
+		tk.MustQuery("explain select fts_match_phrase('fast recovery', a, slop => 0) from t_multi where " + exact)
+		tk.MustQuery("explain select id from t_multi where " + phrase + " and false").CheckContain("TableDual")
+		for _, mismatch := range []string{exact, word} {
+			tk.MustContainErrMsg("explain select "+mismatch+" from t_multi where "+phrase, "must match the one in WHERE")
+			tk.MustContainErrMsg("explain select id from t_multi where "+phrase+" order by "+mismatch+" desc limit 1", "must match the one in WHERE")
+		}
+		for col, parser := range map[string]string{"b": "NGRAM", "c": "PATH_HIERARCHY", "d": "EXACT"} {
+			tk.MustContainErrMsg("explain select * from t_multi where fts_match_phrase('fast recovery', a, "+col+")",
+				"FTS_MATCH_PHRASE does not support the "+parser+" parser")
+		}
+		for _, score := range []string{word, phrase} {
+			tk.MustContainErrMsg("explain select "+score+" from t_multi where "+phrase+" or "+word, "must match the one in WHERE")
+		}
+		tk.MustQuery("explain select id from t_multi where " + word + " or not " + phrase)
+		tk.MustContainErrMsg("explain select id from t_multi where not "+phrase, "pure-negative")
+		tk.MustContainErrMsg("explain select "+phrase+" from t_multi where "+word+" and not "+phrase, "must match the one in WHERE")
+		tk.MustQuery("explain select " + phrase + " from t_multi where " + phrase + " and not " + word)
+		tk.MustQuery("explain select " + word + " from t_multi where " + word + " and not " + phrase)
+
+		// Only the selected conjunct contributes to the score, even with identical query text.
+		const from = " from t_multi where " + phrase + " and " + word
+		tk.MustQuery("explain format='brief' select " + word + from).
+			CheckContain("ftsIndex:(filter(" + phrasePlan + ") AND " + wordPlan + ")->_FTS_SCORE")
+		tk.MustQuery("explain format='brief' select " + phrase + from + " order by " + phrase + " desc limit 5").
+			CheckContain("ftsIndex:top5 (" + phrasePlan + " AND filter(" + wordPlan + "))->_FTS_SCORE")
+		explain := tk.Session().GetSessionVars().StmtCtx.GetPlan().(*core.Explain)
+		for _, op := range core.FlattenPhysicalPlan(explain.TargetPlan, false).Main {
+			if scan, ok := op.Origin.(*physicalop.PhysicalTableScan); ok {
+				require.Contains(t, scan.ExplainNormalizedInfo(), "PHRASE(? IN test.t_multi.a WITH PARSER STANDARD, slop=?)")
+				return
+			}
+		}
+		t.Fatal("missing full-text scan")
 	})
 	t.Run("boolean predicates on a multi-column index", func(t *testing.T) {
 		tk := testkit.NewTestKitWithSession(t, store, tk.Session())

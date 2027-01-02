@@ -16,6 +16,7 @@ package core
 
 import (
 	"context"
+	"strings"
 
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
@@ -77,7 +78,7 @@ func joinContainsFullTextSearch(join *logicalop.LogicalJoin) bool {
 }
 
 func invalidFTSWhereShapeError() error {
-	return plannererrors.ErrWrongUsage.FastGen("FTS_MATCH_WORD() must be a direct top-level conjunct owned by one data source")
+	return plannererrors.ErrWrongUsage.FastGen("A full-text match must be a direct top-level conjunct owned by one data source")
 }
 
 func unresolvedFTSWhereError() error {
@@ -93,7 +94,7 @@ func ftsScoreExprMatchesDataSource(ds *logicalop.DataSource, expr expression.Exp
 	return ok && expression.FTSQueryPBMatchesScoringExpr(&ds.FTSQueryInfo().MatchExpr[0], candidate)
 }
 
-// FullTextIndexResolverTopN resolves matching ORDER BY FTS_MATCH_WORD() LIMIT
+// FullTextIndexResolverTopN resolves matching full-text ORDER BY ... LIMIT
 // expressions after TopN rewrite.
 type FullTextIndexResolverTopN struct{}
 
@@ -148,12 +149,13 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 		return false, nil
 	}
 
-	if expression.InterpretFullTextSearchExpr(planTopN.ByItems[0].Expr) == nil {
+	ftsInfo := expression.InterpretFullTextSearchExpr(planTopN.ByItems[0].Expr)
+	if ftsInfo == nil {
 		return false, nil
 	}
 	queryInfo := ds.FTSQueryInfo()
 	if !ftsScoreExprMatchesDataSource(ds, planTopN.ByItems[0].Expr) {
-		return false, plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in ORDER BY must match the one in WHERE")
+		return false, plannererrors.ErrWrongUsage.FastGen("'%s()' in ORDER BY must match the one in WHERE", strings.ToUpper(ftsInfo.FuncName))
 	}
 
 	planTopN.ByItems[0].Expr = ds.Schema().Columns[len(ds.Schema().Columns)-1]
@@ -171,7 +173,7 @@ func (*FullTextIndexResolverTopN) onEnterDataSource(v *FullTextIndexPlanVisitor,
 	return true, nil
 }
 
-// FullTextIndexResolverProjection resolves matching FTS_MATCH_WORD()
+// FullTextIndexResolverProjection resolves matching full-text
 // expressions in SELECT fields to the FTS score column produced by the scan.
 type FullTextIndexResolverProjection struct{}
 
@@ -236,7 +238,7 @@ func (*FullTextIndexResolverProjection) onEnterDataSource(v *FullTextIndexPlanVi
 			continue
 		}
 		if !ftsScoreExprMatchesDataSource(ds, expr) {
-			return false, plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in SELECT must match the one in WHERE")
+			return false, plannererrors.ErrWrongUsage.FastGen("'%s()' in SELECT must match the one in WHERE", strings.ToUpper(ftsInfo.FuncName))
 		}
 		matchedProjections = append(matchedProjections, i)
 	}
@@ -253,7 +255,7 @@ func (*FullTextIndexResolverProjection) onEnterDataSource(v *FullTextIndexPlanVi
 	return true, nil
 }
 
-// FullTextIndexResolverRejectRemaining rejects unsupported FTS_MATCH_WORD()
+// FullTextIndexResolverRejectRemaining rejects unsupported full-text
 // patterns left after the pushdown rewrite rules.
 type FullTextIndexResolverRejectRemaining struct{}
 
@@ -287,16 +289,17 @@ func (o *FullTextIndexResolverRejectRemaining) visit(plan base.LogicalPlan) erro
 	switch p := plan.(type) {
 	case *logicalop.LogicalProjection:
 		for _, expr := range p.Exprs {
-			if expression.InterpretFullTextSearchExpr(expr) != nil {
-				return plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in SELECT requires a matching 'FTS_MATCH_WORD()' in WHERE. A valid example: SELECT FTS_MATCH_WORD(...) FROM <TABLE> WHERE FTS_MATCH_WORD(...)")
+			if info := expression.InterpretFullTextSearchExpr(expr); info != nil {
+				name := strings.ToUpper(info.FuncName)
+				return plannererrors.ErrWrongUsage.FastGen("'%[1]s()' in SELECT requires a matching '%[1]s()' in WHERE. A valid example: SELECT %[1]s(...) FROM <TABLE> WHERE %[1]s(...)", name)
 			}
-			if expression.ContainsFullTextSearchFn(expr) {
-				return plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in SELECT must not be wrapped in expressions. A valid example: SELECT FTS_MATCH_WORD(...) FROM <TABLE> WHERE FTS_MATCH_WORD(...)")
+			if name := expression.FullTextSearchFuncName(expr); name != "" {
+				return plannererrors.ErrWrongUsage.FastGen("'%[1]s()' in SELECT must not be wrapped in expressions. A valid example: SELECT %[1]s(...) FROM <TABLE> WHERE %[1]s(...)", strings.ToUpper(name))
 			}
 		}
 	case *logicalop.LogicalUnionScan:
 		if containsFullTextSearchFn(p.Conditions) {
-			return plannererrors.ErrWrongUsage.FastGen(logicalop.FTSMatchWordDirtyTxnErrMsg)
+			return plannererrors.ErrWrongUsage.FastGen(logicalop.FTSDirtyTxnErrMsg, strings.ToUpper(expression.FullTextSearchFuncName(p.Conditions...)))
 		}
 	case *logicalop.DataSource:
 		if err := p.FTSResolveError(); err != nil {
@@ -320,7 +323,7 @@ func (o *FullTextIndexResolverRejectRemaining) visit(plan base.LogicalPlan) erro
 	case *logicalop.LogicalSelection:
 		if len(p.Children()) == 1 {
 			if _, ok := p.Children()[0].(*logicalop.LogicalUnionScan); ok && containsFullTextSearchFn(p.Conditions) {
-				return plannererrors.ErrWrongUsage.FastGen(logicalop.FTSMatchWordDirtyTxnErrMsg)
+				return plannererrors.ErrWrongUsage.FastGen(logicalop.FTSDirtyTxnErrMsg, strings.ToUpper(expression.FullTextSearchFuncName(p.Conditions...)))
 			}
 		}
 		if containsFullTextSearchFn(p.Conditions) {
@@ -348,20 +351,20 @@ func (o *FullTextIndexResolverRejectRemaining) visit(plan base.LogicalPlan) erro
 		}
 	case *logicalop.LogicalTopN:
 		for i, item := range p.ByItems {
-			if expression.ContainsFullTextSearchFn(item.Expr) {
+			if name := expression.FullTextSearchFuncName(item.Expr); name != "" {
 				if i > 0 {
-					return plannererrors.ErrWrongUsage.FastGen("FTS_MATCH_WORD() must be used as the first item in ORDER BY. A valid example: SELECT * FROM <TABLE> WHERE FTS_MATCH_WORD(...) ORDER BY FTS_MATCH_WORD(...) LIMIT ..")
+					return plannererrors.ErrWrongUsage.FastGen("%[1]s() must be used as the first item in ORDER BY. A valid example: SELECT * FROM <TABLE> WHERE %[1]s(...) ORDER BY %[1]s(...) LIMIT ..", strings.ToUpper(name))
 				}
 				if expression.InterpretFullTextSearchExpr(item.Expr) == nil {
-					return plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in ORDER BY must not be wrapped in expressions")
+					return plannererrors.ErrWrongUsage.FastGen("'%s()' in ORDER BY must not be wrapped in expressions", strings.ToUpper(name))
 				}
-				return plannererrors.ErrWrongUsage.FastGen("'FTS_MATCH_WORD()' in ORDER BY requires a matching 'FTS_MATCH_WORD()' in WHERE. A valid example: SELECT * FROM <TABLE> WHERE FTS_MATCH_WORD(...) ORDER BY FTS_MATCH_WORD(...) LIMIT ..")
+				return plannererrors.ErrWrongUsage.FastGen("'%[1]s()' in ORDER BY requires a matching '%[1]s()' in WHERE. A valid example: SELECT * FROM <TABLE> WHERE %[1]s(...) ORDER BY %[1]s(...) LIMIT ..", strings.ToUpper(name))
 			}
 		}
 	case *logicalop.LogicalSort:
 		for _, item := range p.ByItems {
-			if expression.ContainsFullTextSearchFn(item.Expr) {
-				return plannererrors.ErrWrongUsage.FastGen("Currently 'FTS_MATCH_WORD()' in ORDER BY without a LIMIT clause is not supported, try specify a very large LIMIT as a workaround")
+			if name := expression.FullTextSearchFuncName(item.Expr); name != "" {
+				return plannererrors.ErrWrongUsage.FastGen("Currently '%[1]s()' in ORDER BY without a LIMIT clause is not supported, try specify a very large LIMIT as a workaround", strings.ToUpper(name))
 			}
 		}
 	}
@@ -369,14 +372,9 @@ func (o *FullTextIndexResolverRejectRemaining) visit(plan base.LogicalPlan) erro
 }
 
 func containsFullTextSearchFn(exprs []expression.Expression) bool {
-	for _, expr := range exprs {
-		if expression.ContainsFullTextSearchFn(expr) {
-			return true
-		}
-	}
-	return false
+	return expression.FullTextSearchFuncName(exprs...) != ""
 }
 
 func unsupportedFTSContextError(contextName string) error {
-	return plannererrors.ErrWrongUsage.FastGen("FTS_MATCH_WORD() is not supported in " + contextName)
+	return plannererrors.ErrWrongUsage.FastGen("Full-text match is not supported in " + contextName)
 }
